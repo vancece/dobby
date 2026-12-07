@@ -2,11 +2,11 @@
 
 > Otto 文档集 · 索引见 [README.md](./README.md)
 
-场景与场景倒逼的架构决策；Room 架构契约在 V0 由测试固化。
+场景与场景倒逼的架构决策；Room 架构契约在 V1 固化，V3 实现。
 
 ## 一、预期使用场景
 
-当前 P0 只有**单会话工作台闭环**（仓库检索与排查问答）。群聊是 V1 场景，自建客户端和企业微信是更后期场景；它们用于约束协议演进，但不进入 V0 验收。
+当前 P0 只有**单会话工作台闭环**（仓库检索与排查问答）。V1 建通用能力平台，V2 建个人连续性，群聊与外部渠道是 V3 场景；它们用于约束协议演进，但不进入 V0 验收。
 
 ### 场景一 · 单会话（默认形态，V0 即可用）
 
@@ -15,7 +15,7 @@
 - Session 同一时刻只有一个 active Run，由 daemon 保证单写者；
 - 回答仓库问题时必须给出文件与位置来源；插件崩溃不能拖垮 daemon。
 
-### 场景二 · 群聊协作（V1）
+### 场景二 · 群聊协作（V3）
 
 - 把历史 Session 的只读快照或分支拉进 Room，一起讨论问题；
 - 各 Agent 可使用**不同模型**；
@@ -26,7 +26,7 @@
 
 默认不把同一个可写 Session 同时挂入多个 Room；加入 Room 时创建 branch，避免并发写入、消息顺序不确定和跨 Room 记忆泄漏。
 
-V0 不实现 Room runtime，但以下是不可回退的架构契约，并由 `tests/architecture/room_test.go` 检查核心类型与依赖方向：
+V1 不实现 Room runtime，但以下是不可回退的架构契约，并由 `tests/architecture/room_test.go` 检查核心类型与依赖方向：
 
 1. Room 只编排 participant，不拥有或复制 Session 的可写状态；
 2. 历史 Session 加入 Room 时创建 branch 或只读 snapshot，原 Session 不被并发写；
@@ -34,7 +34,7 @@ V0 不实现 Room runtime，但以下是不可回退的架构契约，并由 `te
 4. Room 与用户只能进一步收窄权限，不能放大 participant 的有效能力集；
 5. 公共记忆按 scope 和 identity 过滤，Room 消息不会自动沉淀为公共记忆。
 
-V1 的 Room 若违反任一条，即视为架构破坏，而不是实现细节调整。
+V3 的 Room 若违反任一条，即视为架构破坏，而不是实现细节调整。
 
 ### 场景三 · 自建客户端与外部渠道（后置）
 
@@ -49,13 +49,13 @@ V1 的 Room 若违反任一条，即视为架构破坏，而不是实现细节�
 | 加载历史会话 | Session 是状态所有者，checkpoint 恢复；服务暴露会话枚举 / 加载接口 |
 | 把历史会话拉进群聊 | Room 引用 Session 的只读快照或 branch；Agent 只是可复用配置 |
 | 各 Agent 不同模型 | 统一模型网关按 Agent 配置选择 provider |
-| 各 Agent 不同上下文 | V0 依靠 Session 隔离与三层上下文组装；V1 再加入 Agent 私有长期记忆 |
-| 群聊里共享同一批事实与结论 | **公共记忆**：跨会话/跨 Agent 共享层，受控写入、按 identity/scope 求交、注入可回放 |
+| 各 Agent 不同上下文 | V0 依靠 Session 隔离；V1 完善上下文组装；V2 再按实测引入私有长期记忆 |
+| 群聊里共享同一批事实与结论 | V2 **公共记忆**：跨会话/跨 Agent 共享层，受控写入、按 identity/scope 求交、注入可回放 |
 | 用户选择全局 provider 启用集，Agent 声明 Capability 策略 | 两级约束**求交只收窄不放大**；有效能力集写入 Run；启停是 Registry 更新 |
 | 用户提问 / 分派任务 | `identity` 贯穿 trace 与权限求交；树形异步委派 + 最严格策略继承 |
 | CLI 连接即可 | `channels/cli` 是 V0 内置入口；客户端不持状态 |
-| 群聊讨论 | V0 固化 Room / Session 架构契约；V1 实现 `MessageBus`、轮次上限与审计 |
+| 群聊讨论 | V1 固化 Room / Session 架构契约；V3 实现 `MessageBus`、轮次上限与审计 |
 
 ### 与分期的关系
 
-V0 以**一次真实任务完成得好**为第一核心；最小通用性是支撑它的**架构约束**，由可执行的契约测试与第二个异构 fixture 插件证明，不能只靠预留类型。V1 用真实 Room 与第二类产品插件继续验证能力扩展。企业微信与自建客户端后置。
+V0 以**一次真实任务完成得好**为第一核心，只保留不阻塞后续演进的接口边界；V1 才用契约测试与异构 fixture 证明平台通用性；V2 验证跨会话记忆与个人事务；V3 用真实 Room、Delegate 和外部渠道验证协作。完整出口见 [agent-roadmap.md](./agent-roadmap.md)。

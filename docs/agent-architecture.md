@@ -10,13 +10,13 @@
 |---|---|---|---|
 | 运行时 | 内核 | Session / Run / Turn 状态机、取消与超时、checkpoint、模型网关、流式输出、`trace_id` 串联 | `core/` |
 | 协议与注册 | 内核 | 版本化 plugin / capability / agent / message / run schema；Capability 与 Contribution 双 Registry；能力协商、`origin` / `provenance` | `spi/` + `core/registry` |
-| 插件生命周期 | 内核 | V0：握手、调用、取消、超时强杀、崩溃隔离、停止与版本校验；心跳、流式背压、自动重启和远程插件后置 | `core/pluginhost` |
+| 插件生命周期 | 内核 | V1：握手、调用、取消、超时强杀、崩溃隔离、停止与版本校验；心跳、流式背压、自动重启和远程插件后置 | `core/pluginhost` |
 | 安全治理 | 内核横切 | 结构化能力授权、OS 沙箱、人工审批、审计、凭据 broker；默认拒绝、审批超时即拒绝 | `policy/` + `sandbox/` |
 | 上下文 | 内核 | 当前 Run 所需的稳定指令、任务消息与证据组装；Session 保持单一写入者 | `core/context` |
 | 个人助手 | 后续系统能力 | 跨会话偏好与待办、持久调度、主动提醒、日常事务编排 | `modules/assistant` + 插件 |
 | RAG | Capability 契约 + 插件实现 | `knowledge` operations 在 `spi/`；切分、索引、检索与引用在插件；V0 仅 FTS5 词法检索，向量与重排后置 | `spi/` + `plugins/repo` |
-| 记忆 | V0 基础能力 + 后续治理 | V0 提供最小公共记忆：显式提议/批准、scope、溯源、版本、撤回与注入回放；自动提炼、私有长期记忆和 verifier 后置 | `modules/memory` |
-| 协作 | 后续系统能力 | Room、异步委派、策略求交、轮次上限；Session 仍为状态所有者 | `modules/room` |
+| 记忆 | V2 系统能力 + 后续治理 | V2 提供最小公共记忆：显式提议/批准、scope、溯源、版本、撤回与注入回放；自动提炼、私有长期记忆和 verifier 按实测后置 | `modules/memory` |
+| 协作 | V3 系统能力 | Room、异步委派、策略求交、轮次上限；Session 仍为状态所有者 | `modules/room` |
 | 多模态输入 | 后续插件 | 图片、文件、PDF 解析；OCR 按需开启；媒体落盘与脱敏 | `plugins/input-*` |
 | **仓库知识库** | **插件（平级）** | 通用仓库契约：扫描语料、`SKILL.md`、工程约定、工具；两层 ignore | `plugins/repo/` |
 | **企业微信机器人** | **插件（平级）** | 统一 `Message` 与 `session_key`；与 CLI、Web 渠道同级 | `plugins/channel-wecom/` |
@@ -33,12 +33,13 @@
 |---|---|---|
 | **最小内核** | Session / Run / Turn、checkpoint、模型网关、能力投影、上下文组装、双 Registry、策略、验证与审计 | 自带，不插拔 |
 | **统一插槽协议** | 版本化 schema、能力协商、stdio / JSON-RPC、取消与超时、`origin` / `provenance`、审批链 | 自带，不插拔 |
-| **内置能力** | V0 的本地 CLI；实现同一 Capability 接口，不走 IPC | 默认随发行版提供 |
-| **外部插件** | V0 的 repo Source + FTS5；后续企微/Web、其他 Source、输入解析与工具 | 独立产物，按需启动 |
+| **内置入口与能力** | V0 的 CLI Contribution 与 repo Knowledge provider；使用进程内接口，不走 IPC | 默认随发行版提供 |
+| **外部插件** | V1 起把 repo 等 provider 迁到独立进程；V3 接企微/Web Channel | 独立产物，按需启动 |
 
 **判据：机制在内核，实例在插件。** 内核定义 Capability 和调用生命周期，不理解企微、仓库、PDF 或某种向量库。插件默认不常驻，按激活事件拉起；“热注销”指停止插件进程并从 Registry 移除能力，不是在 daemon 地址空间内卸载动态库。
 
-**自我扩展边界**：系统未来可以生成声明式配置或插件工程，但生成、构建、安装与启用是不同阶段。所有产物必须经过契约校验、来源记录、人工批准和隔离试运行；内核全程只读。V0 只验证人工安装的插件能够注册、调用、停止和回滚，不实现自动生成插件。
+**自我扩展边界**：系统未来可以生成声明式配置或插件工程，但生成、构建、安装与启用是不同阶段。所有产物必须经过契约校验、来源记录、人工批准和隔离试运行；内核全程只读。V1 只验证人工安装的插件能够注册、调用、停止和回滚，不实现自动生成插件。
+
 ## 二、语言与形态
 
 Go。`agentd` 单二进制 + 内嵌 SQLite；Mac 本地跑通，同一代码库分别构建 Mac/Linux 发布产物。外部进程插件作为独立产物分发。
@@ -63,7 +64,7 @@ Go。`agentd` 单二进制 + 内嵌 SQLite；Mac 本地跑通，同一代码库�
 
 **数据库选型**：内嵌 SQLite，三个独立文件各自唯一所有者（见本文件「SQLite 与数据所有权」），统一用 `modernc.org/sqlite`：纯 Go 实现、无需 C 工具链、`FTS5` 已编译进驱动，`CGO_ENABLED=0` 即可同时构建 Mac/Linux 静态产物，与「单二进制」和「不为代码行数设硬指标」都相容。代价是不能加载 C 扩展（如 C 版 `sqlite-vec`），这与[agent-v0.md](./agent-v0.md)「V0 只做 FTS5 词法检索、向量后端后置」一致；将来若要向量检索，优先评估纯 Go/WASM 方案，并在固定问题集上以 Recall@k / MRR / noiseRate 与 WorkBuddy 基线对比、评测门通过后才考虑开启，不为了它重新引入 CGO。schema 迁移用成熟迁移库，各所有者独立完成迁移、备份与保留策略。
 
-**知识库口径**：知识库不是独立的数据库服务或向量库，而是 `knowledge` Capability 的 provider —— 契约在 `spi/`，索引与检索实现全在插件，内核负责发现、投影、授权、调用、验证与记录证据。V0 只有一个产品 provider `plugins/repo`：扫描语料 / `SKILL.md` / 工程约定，遵守两层 ignore，把文件元数据、内容哈希、FTS5 索引与 `index_generation` 存进自己独占的 `data/plugins/repo/index.db`。切分、tokenizer 与 FTS5 封装用成熟第三方库，内容哈希做增量更新、后台构建新 generation 后原子切换。插件通过 SPI 提供 `repo.search` / `repo.read` 等 Capability，`agentd` 不查它的内部表，而是把本次实际用到的结果复制成 Run evidence。V0 不做向量检索、重排、外部向量库服务；是否引入向量后端须通过固定问题集评测门。公共记忆是另一条写入路径，见 [agent-spi.md](./agent-spi.md)。
+**知识库口径**：知识库不是独立的数据库服务或向量库，而是 `knowledge` Capability 的 provider。V0 以进程内 `repo` provider 跑通接口、FTS5 与引用；V1 再通过版本化 SPI 把它迁成 `plugins/repo` 独立进程，内核上层 invocation 语义不变。repo 扫描语料 / 工程约定，遵守两层 ignore，把文件元数据、内容哈希、FTS5 索引与 `index_generation` 存进自己独占的 index DB。`agentd` 不查 provider 内部表，只复制本次实际使用的结果为 Run evidence。向量检索、重排和外部向量服务不进入 V0–V3，是否引入必须先通过固定问题集评测门。公共记忆从 V2 起是另一条写入路径，见 [agent-spi.md](./agent-spi.md)。
 
 ### SQLite 与数据所有权
 
@@ -79,6 +80,7 @@ Go。`agentd` 单二进制 + 内嵌 SQLite；Mac 本地跑通，同一代码库�
 repo 插件只通过 SPI 返回 `SearchResult`：规范化 source URI、文件路径、行范围、内容哈希、索引 generation、score 与必要摘录。`agentd` 将本次实际使用的结果复制为 Run evidence，保证审计与回放；它不查询 repo 的内部表。
 
 索引更新和对话 Run 不做跨库事务。每次检索绑定一个已提交的 `index_generation`；后台构建新 generation，完成后原子切换，失败则继续使用旧 generation。各所有者独立负责 schema migration、备份与保留策略。
+
 ## 三、目录骨架
 
 ```
@@ -86,7 +88,7 @@ otto/
 ├── go.mod
 ├── cmd/
 │   ├── agentd/main.go            # daemon 入口
-│   └── otto-eval/main.go         # 固定问题集与评测门 CLI
+│   └── otto-eval/main.go         # V1：固定问题集与发布评测门 CLI
 ├── spi/                          # ★ 协议单一真源
 │   ├── plugin.schema.json
 │   ├── capability.schema.json   # Agent 可用能力的单一事实源
@@ -100,7 +102,7 @@ otto/
 │   ├── gateway.go                # 本地 HTTP + SSE 接口
 │   ├── registry.go               # Capability / Contribution 注册、查询与停用
 │   ├── projection.go             # eligible → candidate → disclosed 模型能力面
-│   ├── pluginhost.go             # V0：握手、调用、取消、超时强杀、停止
+│   ├── pluginhost.go             # V1：握手、调用、取消、超时强杀、停止
 │   ├── inspector.go              # 所有 invocation 执行前的组合式门控
 │   ├── verifier.go               # schema / evidence / postcondition 最小验证
 │   ├── model.go                  # 统一模型网关（Provider trait）
@@ -109,7 +111,7 @@ otto/
 ├── policy/                       # 策略即配置，不硬编码
 │   ├── policy.yaml               # capability allow / approval / deny；审批自动模式；超时即拒绝
 │   └── sandbox.yaml              # 所需 S0/S1/S2 / 工作区边界 / protected paths
-├── plugins/                      # V0 只实现一块外部板
+├── plugins/                      # V1 起支持外部插件进程
 │   ├── repo/                     # 通用仓库契约（独立二进制，stdio）
 │   │   ├── plugin.yaml
 │   │   ├── main.go
@@ -117,9 +119,9 @@ otto/
 ├── channels/
 │   └── cli/                      # V0 内置入口；后续可替换成协议插件
 ├── modules/
-│   ├── memory/                   # V0 最小公共记忆；V1 扩展完整治理
+│   ├── memory/                   # V2：公共记忆与个人连续性
 │   ├── assistant/                # 后续：待办、持久调度、主动提醒
-│   └── room/                     # V1 runtime；V0 只维护架构契约测试
+│   └── room/                     # V3：Room / Delegate runtime
 ├── deploy/
 │   ├── config.example.yaml       # 平台差异全部在此吸收
 │   ├── launchd.plist
@@ -131,16 +133,17 @@ otto/
 ├── tests/
     ├── spi/                      # 契约测试：插件实现必过
     ├── fixtures/plugin-echo-tool # 异构 fixture，只用于证明 SPI 通用性
-    ├── architecture/room_test.go # V0 固化 Room / Session 不变量
-    ├── security/                 # S0 宿主策略 + Linux S1/S2 强制隔离
+    ├── architecture/room_test.go # V1 固化 Room / Session 不变量
+    ├── security/                 # V1 S0；V2 Linux S1/S2
     └── e2e/                      # 加载仓库 → 回答并引用 → 重启恢复
 └── eval/
 │   ├── cases/                    # 固定问题集
-│   ├── baselines/                # WorkBuddy / Otto 已批准基线
-│   └── gate.yaml                 # 零容忍、绝对与相对门槛
+│   ├── baselines/                # V1：WorkBuddy / Otto 已批准基线
+│   └── gate.yaml                 # V1：零容忍、绝对与相对门槛
 ```
 
 **关键取舍**：`core/` 扁平，不提前拆子目录；插件各自独立二进制，通过 stdio + JSON-RPC 通信，崩溃不拖垮内核，默认不常驻。
+
 ## 四、插件分类（搭架子前必须先定）
 
 插件贡献分为 Agent Capability 与 Extension Contribution；下面是首批约定，不是封闭枚举。运行形态是另一个正交维度。
@@ -152,7 +155,7 @@ otto/
 | `knowledge` | 可检索的事实与证据 | `repo.search`、文档库搜索 |
 | `tool` | 可执行能力（MCP / CLI 封装） | 只读 SQL、git 检索 |
 | `skill` | 流程与 SOP（`SKILL.md` 渐进式披露） | 排查手册、发布流程 |
-| `delegate` | 可委派的专门执行者（V1） | 排查 Agent、reviewer |
+| `delegate` | 可委派的专门执行者（V3） | 排查 Agent、reviewer |
 
 **Extension Contribution：由宿主使用，不直接投影给模型**
 
@@ -172,7 +175,7 @@ Agent 角色配置、工程 convention 和 policy 都不是 Capability：Agent �
 |---|---|
 | `builtin` | 随发行版提供、实现同一 Capability 接口；仅用于可信且延迟敏感的极少数能力 |
 | `binary / stdio` | **默认**：独立进程 + JSON-RPC，崩溃不拖垮内核 |
-| `http` | V1+；用于远程插件，必须先具备认证、TLS、限流与身份映射 |
+| `http` | V3+；用于远程插件，必须先具备认证、TLS、限流与身份映射 |
 | `wasm` | 后期选项（hyper-mcp / OpenCrust 路线），更轻且天然沙箱 |
 
 **判据仍是「机制在内核，实例在插件」**：Capability 与 Contribution 契约位于 SPI；索引、检索、企微和具体仓库适配由插件实现。内核负责发现、投影、授权、调用、验证与记录证据。

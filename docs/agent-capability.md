@@ -19,7 +19,7 @@
 | **Agent Capability** | `knowledge` | 间接选择 | 提供事实与证据；操作为 `search` / `fetch` |
 | **Agent Capability** | `skill` | 是 | 提供 SOP、前置条件、允许工具与成功判据；按需加载正文 |
 | **Agent Capability** | `tool` | 是 | 提供确定性读取或副作用；必须有输入/输出 schema |
-| **Agent Capability** | `delegate` | 是，V1 | 把子目标交给专门执行者；必须定义所有权、预算与权限上限 |
+| **Agent Capability** | `delegate` | 是，V3 | 把子目标交给专门执行者；必须定义所有权、预算与权限上限 |
 | **Extension Contribution** | `channel` / `model.provider` / `hook` / `scheduler` | 否 | 宿主扩展点，由运行时使用，不直接投影给模型 |
 | **Configuration Entity** | `agent` | 否 | 可复用配置与能力策略，不是 Capability、进程或状态所有者 |
 
@@ -43,13 +43,13 @@
 
 行为 annotations 只作为选择和 UI 提示；来自插件的声明不可信。真实权限仍由宿主 policy、Inspector 与 sandbox 执行。
 
-### Skill 的 V0 披露模型
+### Skill 的分期披露模型
 
 Skill 采用 Agent Skills 的目录约定，但权限语义由 Otto 宿主执行：
 
 1. **Metadata 常驻**：只加载 name、description、when/when-not-to-use 与 compatibility，用于候选检索；
-2. **Instructions 按需**：Skill 被选中后才加载 `SKILL.md` 正文；V0 到此为止；
-3. **Resources 后置 V1**：references、scripts、assets 再按正文引用展开。
+2. **Instructions 按需（V1）**：Skill 被选中后才加载 `SKILL.md` 正文；
+3. **Resources 后置 V3**：references、scripts、assets 再按正文引用展开。
 
 Skill 声明的 `allowed_tools` 只允许收窄当前 eligible Tool 集，不能授予 Agent 原本没有的 Tool，也不能绕过 Inspector。Skill 选中、正文版本和实际使用 Tool 都写入 Run。
 
@@ -76,12 +76,12 @@ Skill 声明的 `allowed_tools` 只允许收窄当前 eligible Tool 集，不能
 |---|---|---|---|---|
 | ① 检索 | 找得到、不塞噪音 | 稀疏 FTS5 + 相关性下限/覆盖率折扣 → 稠密 → RRF 融合 → 重排 → 注入上限 | Recall@k、MRR、noiseRate、引用可核对率 | V0 目标：FTS5 + 引用；其余后置 |
 | ② 上下文 | 装得下、不丢关键、不重复付费 | 三层组装 + 结构化压缩 + 预算提示 + append-only prefix 复用 | 压缩后成功率不降、首 token 前本地开销、cache 命中 | V0 目标：三层组装；压缩/预算提示后置 |
-| ③ 能力与工具 | 知道有哪些能力、用对工具、按 SOP 做事 | CapabilityDefinition、候选检索、模型投影、defer、`SKILL.md` 三级披露 | 能力选对率、无关能力注入数、SOP 遵循率 | V0 目标：Knowledge/Skill/Tool + 两级披露 |
-| ④ 循环 | 少走弯路、知道收尾 | Operation 清单 + 执行前门控 + 最小结果验证 + 收敛判据 | 平均步数、token、任务成功率、空转率 | V0 目标：最小循环、门控与验证 |
-| ⑤ 记忆沉淀 | 越用越好、不重复犯错 | 最小公共记忆、人工批准、注入回放 | 跨会话复用率、错误记忆注入率、版本可回放 | V0 目标：最小公共记忆；自动纠错后置 |
-| ⑥ 回放评测 | 能定位为什么没做好，能迭代 | Run trace + 固定问题集 + 脚本化评测门 | 评测通过才允许改能力描述、选择策略或实现 | V0 目标：建立基线与可执行规程 |
+| ③ 能力与工具 | 知道有哪些能力、用对工具、按 SOP 做事 | CapabilityDefinition、候选检索、模型投影、defer、`SKILL.md` 三级披露 | 能力选对率、无关能力注入数、SOP 遵循率 | V0：内置 Knowledge；V1：Knowledge/Skill/Tool + 两级披露 |
+| ④ 循环 | 少走弯路、知道收尾 | Operation 清单 + 执行前门控 + 最小结果验证 + 收敛判据 | 平均步数、token、任务成功率、空转率 | V0：只读最小循环；V1：完整门控、验证与 checkpoint |
+| ⑤ 记忆沉淀 | 越用越好、不重复犯错 | 最小公共记忆、人工批准、注入回放 | 跨会话复用率、错误记忆注入率、版本可回放 | V2：公共记忆与个人连续性 |
+| ⑥ 回放评测 | 能定位为什么没做好，能迭代 | Run trace + 固定问题集 + 脚本化评测门 | 评测通过才允许改能力描述、选择策略或实现 | V0：最小问题集；V1：WorkBuddy 基线与发布门 |
 
-**体系化的判据**：不是「有没有这些功能」，而是每一层都能回答「解决哪种退化 → 用什么机制 → 怎么证明变好」。上表指标统一在**固定问题集 + WorkBuddy 基线**上测量，评测门通过才允许改默认策略或开新检索后端；V0 先立基线，V1 起设回归阈值。参照 Goose 20 个 `ops_*` 的思路：把 Agent 在长任务里的每种退化（上下文撑爆、只思考不回答、探索不收敛、工具返回过大、旧证据变噪音）识别出来，做成有阈值、有兜底、可观测的 Operation；V0 的 Operation 清单与阈值在 `core/loop.go` 落地时逐项定义（至少含 `max_turns`、停止判据、deadline、响应字节上限），每项必须有触发条件、上限与兜底。
+**体系化的判据**：不是「有没有这些功能」，而是每一层都能回答「解决哪种退化 → 用什么机制 → 怎么证明变好」。上表指标在固定问题集上测量；V0 记录最小结果与零容忍，V1 增加 WorkBuddy 同题基线、统一 `otto-eval` 与发布 gate，此后修改默认策略或开启新检索后端必须过评测门，V1 起设回归阈值。参照 Goose 20 个 `ops_*` 的思路：把 Agent 在长任务里的每种退化（上下文撑爆、只思考不回答、探索不收敛、工具返回过大、旧证据变噪音）识别出来，做成有阈值、有兜底、可观测的 Operation；V0 的 Operation 清单与阈值在 `core/loop.go` 落地时逐项定义（至少含 `max_turns`、停止判据、deadline、响应字节上限），每项必须有触发条件、上限与兜底。
 
 ### 参考与取长补短
 
@@ -89,7 +89,7 @@ Skill 声明的 `allowed_tools` 只允许收窄当前 eligible Tool 集，不能
 
 **只取思想、不抄**：32 万行 / 15 crate 的规模、54 命令与 TUI、Desktop / ACP / 遥测。两者检索层都偏弱（MCP 工具、grep/ripgrep + ToolSearch），没有稀疏+稠密融合、重排与评测门；回放评测也不成体系。
 
-**我们能赢的地方**：两者都是通用编码助手，Otto 不在工具数量或 UI 上竞争，优势只能来自**领域纵深** —— `repo` Source + 混合检索 + 引用可核对；工程约定与排查 SOP（`CODEBUDDY.md` / `AGENTS.md` / `SKILL.md`）；公共记忆把已确认结论沉淀成可注入、可追责、可回放的知识；Run 全量回放 + 固定问题集评测门让答案质量可度量、可迭代。靶场就是 genie 这类有明确领域语料和工程约定的仓库。**落地路径**：V0 先立 `repo` Source + 引用可核对 + Knowledge/Skill/Tool 能力本体 + metadata→正文两级披露 + 固定问题集评测门；V1 补完整三级 Skill 披露、Delegate/Room 与检索质量工程；V2 再上稠密检索与重排。未走到对应阶段不宣称该项优势。
+**我们能赢的地方**：两者都是通用编码助手，Otto 不在工具数量或 UI 上竞争，优势只能来自**领域纵深** —— `repo` Source + 混合检索 + 引用可核对；工程约定与排查 SOP（`CODEBUDDY.md` / `AGENTS.md` / `SKILL.md`）；公共记忆把已确认结论沉淀成可注入、可追责、可回放的知识；Run 全量回放 + 固定问题集评测门让答案质量可度量、可迭代。靶场就是 genie 这类有明确领域语料和工程约定的仓库。**落地路径**：V0 先证明内置 repo Knowledge + 引用可核对；V1 再实现 Knowledge/Skill/Tool 通用平台和发布评测门；V2 加公共记忆与个人助手；V3 加 Delegate/Room 与渠道。稠密检索和重排只在实测证明收益后进入。未走到对应阶段不宣称该项优势。
 
 ### Agent 与 Session 的绑定决策
 
@@ -99,8 +99,8 @@ Skill 声明的 `allowed_tools` 只允许收窄当前 eligible Tool 集，不能
 4. 恢复 Session 默认继续使用原 Agent 版本；升级必须显式执行 `migrate`，并记录旧新版本；
 5. 同一 Session 仍为单写者；Room 通过 branch/snapshot 使用它，不复制可写状态。
 
-### V0 的能力评测最小口径
+### 分期评测口径
 
 固定问题集从 genie 真实问题取（门禁规则、路由型排查、代码边界等），同一组题跑 Otto 与 WorkBuddy 基线。每个 case 至少包含 input、允许数据源、期望事实、必需/禁止能力、引用断言和拒答条件。指标统一为正确率、引用可核对率、任务成功率、能力选对率、平均步数/token、人工介入率、Recall@k / noiseRate 和答不上来时不编造。
 
-V0 不要求评测面板，但必须有脚本化单命令入口、机器可读结果和基线文件。首次运行建立基线；此后修改 CapabilityDefinition、候选排序、Tool schema、Skill 内容、默认策略或检索后端时必须回归。详细门禁见 [agent-v0.md](./agent-v0.md)。
+V0 只建立 10–20 个问题的最小结果记录和零容忍规则；V1 增加 WorkBuddy 同题基线、统一 `otto-eval`、机器可读结果与发布 gate。此后修改 CapabilityDefinition、候选排序、Tool schema、Skill 内容、默认策略或检索后端时必须回归。详细分期见 [agent-roadmap.md](./agent-roadmap.md)，V0 判据见 [agent-v0.md](./agent-v0.md)。
