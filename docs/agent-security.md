@@ -2,11 +2,13 @@
 
 > Otto 文档集 · 索引见 [README.md](./README.md)
 
-威胁模型、S0/S1/S2 等级与平台矩阵、工具分级、审批自动模式、客户端设置 mode。
+本文定义 Otto 的威胁模型、安全边界，以及不同平台可提供的隔离等级。安全等级以运行时探测结果为准，不能仅依据配置声明。
 
 ## 一、关于沙箱
 
-**需要，但必须先明确威胁模型与平台能力。** 仓库内容、网页、消息和插件输出均视为不可信数据；主机已经失陷不在 Otto 的保护范围内。V0 只有内置 repo Knowledge，只读显式选择的仓库，不开放 shell 或通用 Tool；V1 才允许运行哈希固定的可信插件；后续命令执行必须进入独立沙箱进程。
+仓库内容、网页、消息和插件输出都可能包含恶意指令，因此一律按不可信数据处理。如果主机本身已经被攻破，就不在 Otto 的保护范围内。
+
+V0 只有内置 repo Knowledge，只读用户明确选择的仓库，不开放 shell 或通用 Tool。V1 才允许运行由用户安装、哈希固定的可信插件。以后如果支持命令执行，命令必须放进独立沙箱进程。
 
 安全能力分三级，启动时探测并记录到 Run；不能把策略声明当成 OS 已经执行：
 
@@ -28,13 +30,13 @@
 - **凭据**：插件不直接读取凭据目录；宿主 broker 按调用注入短期、最小范围凭据，并对日志脱敏。
 - **失败策略**：请求所需安全等级高于当前平台能力时，该请求 fail closed；无需该等级的纯对话和可信只读检索可以继续。
 
-“整行命令链求值”只能作为提示或附加检查，不能作为安全边界；shell 展开、脚本和解释器会绕过字符串级分类。真实边界必须由结构化工具授权、OS 隔离和网络 broker 共同提供。
+靠字符串判断一条命令是否危险，只能当作额外提醒，不能当作安全边界。shell 展开、脚本和解释器很容易绕过这种检查。真正的限制要由结构化工具授权、操作系统隔离和网络 broker 一起完成。
 
-## 二、能力调用分级与审批
+## 二、调用授权与审批
 
 从 V1 起，`policy.yaml` 对所有结构化 **Capability invocation** 做决策，不只覆盖 Tool。执行顺序固定为：资格集检查 → input schema → policy / Inspector → 必要审批 → Hook → Execute → output / evidence 验证 → 审计。V0 只有固定的只读 repo 参数与路径门。
 
-Inspector 结果统一为四态，并写入 Run decision：
+Inspector 只返回下面四种结果，并把决定写进 Run：
 
 | 结果 | 语义 |
 |---|---|
@@ -53,8 +55,9 @@ Inspector 结果统一为四态，并写入 Run decision：
 
 Skill 的 metadata 与正文加载属于上下文披露，不产生副作用，但其 `allowed_tools` 只能进一步收窄 Tool 资格集；不能授予新权限。Knowledge、memory、Tool 和未来 Delegate 都使用同一个 invocation envelope 与 Inspector 链。Hook 是宿主扩展点，不得绕过主调用的 decision。
 
-规则：默认拒绝、`Deny` 覆盖其他结果、授权绑定 capability + operation + 参数 + scope + identity；高风险写入使用二阶段确认与幂等键，审批超时按拒绝处理并记为一等事件。V0 不提供任意 shell。后续若增加 shell，命令链解析只能作为附加提示，真实边界仍由结构化授权、OS 沙箱和网络 broker 提供。审核提醒属于审批门，**不是安全边界**。
-### 审批自动模式开关
+默认行为是拒绝。只要任一 Inspector 返回 `Deny`，调用就不会执行。授权要绑定具体 capability、operation、参数、scope 和 identity，不能只批准一个模糊的工具名。高风险写入需要二次确认和幂等键；审批超时按拒绝处理并记录。V0 不提供 shell。以后即使加入 shell，安全仍依赖结构化授权、OS 沙箱和网络 broker，而不是命令字符串分类。
+
+### 低风险操作的自动批准
 
 V2 的 `policy.yaml` 提供统一开关，把指定的低风险 `RequireApproval` 操作改为自动批准：
 
@@ -73,7 +76,8 @@ approval:
 | 可区分可回滚 | 审计记录 `approval: manual | auto` 与来源，自动批准的条目仍可 `supersede` / `revoke`，版本与 `memory_refs` 不省略 |
 
 开关不改变 Operation 清单，只改变 `capability_gate` 对命中 `auto_scope` 的决策结果（`RequireApproval` → `AllowAuto`）。
-### 客户端可设置 mode（后置）
+
+### 客户端审批模式设置（后续版本）
 
 预期客户端可以设置 `approval.mode`，但**客户端只是设置入口，服务端是策略权威**：
 

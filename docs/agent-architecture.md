@@ -2,7 +2,7 @@
 
 > Otto 文档集 · 索引见 [README.md](./README.md)
 
-能力范围、架子与插槽、语言与第三方库、数据库与知识库口径、目录骨架、插件分类。
+本文说明代码分层、数据所有权、插件接入方式及各模块之间的依赖边界。
 
 ## 一、能力范围
 
@@ -23,11 +23,13 @@
 | 其他渠道 | 插件（平级） | CLI、Web 等 | `plugins/channel-*` |
 | 部署 | 配置 | launchd / systemd、认证与 TLS、来源白名单；平台差异由配置吸收 | `deploy/` |
 
-**插件层级不是能力优先级**：内置能力和外部插件遵守同一份 Capability 契约；外部插件额外使用版本化 wire protocol。Knowledge、Skill、Tool、Delegate 进入 Capability Registry；Channel、Model Provider、Hook、Scheduler 进入 Contribution Registry；Agent 是配置实体。两类 Registry 共享插件生命周期，但只有 Capability Registry 的候选子集会投影给模型。
+内置能力和外部插件使用同一份 Capability 契约，区别只是外部插件还要通过版本化通信协议。
 
-### 架子与插槽（架构定义）
+Knowledge、Skill、Tool、Delegate 放进 Capability Registry。Channel、Model Provider、Hook、Scheduler 放进 Contribution Registry。Agent 本身只是一份配置。两类 Registry 可以共用插件进程管理，但只有 Capability Registry 中筛选出的能力会提供给模型。
 
-系统是一个**架子**，不是一堆功能的集合：
+### 内核与可替换实现的边界
+
+内核只保留所有场景都需要的机制，具体功能通过内置 provider 或插件提供：
 
 | 组成 | 内容 | 是否可插拔 |
 |---|---|---|
@@ -36,9 +38,9 @@
 | **内置入口与能力** | V0 的 CLI Contribution 与 repo Knowledge provider；使用进程内接口，不走 IPC | 默认随发行版提供 |
 | **外部插件** | V1 起把 repo 等 provider 迁到独立进程；V3 接企微/Web Channel | 独立产物，按需启动 |
 
-**判据：机制在内核，实例在插件。** 内核定义 Capability 和调用生命周期，不理解企微、仓库、PDF 或某种向量库。插件默认不常驻，按激活事件拉起；“热注销”指停止插件进程并从 Registry 移除能力，不是在 daemon 地址空间内卸载动态库。
+通用机制位于内核，具体实现位于 provider 或插件。内核负责能力发现、授权和调用，但不包含企微、特定仓库、PDF 或某种向量库的业务逻辑。插件默认不常驻，按需启动。“热注销”指停止插件进程并从 Registry 移除能力，不涉及在 daemon 进程中卸载动态库。
 
-**自我扩展边界**：系统未来可以生成声明式配置或插件工程，但生成、构建、安装与启用是不同阶段。所有产物必须经过契约校验、来源记录、人工批准和隔离试运行；内核全程只读。V1 只验证人工安装的插件能够注册、调用、停止和回滚，不实现自动生成插件。
+未来系统可以辅助生成配置或插件工程，但生成、构建、安装与启用属于四个独立阶段。生成物必须经过契约校验、来源记录、人工批准和隔离试运行，不得直接修改内核。V1 仅支持人工安装插件，不实现自动生成。
 
 ## 二、语言与形态
 
@@ -46,9 +48,9 @@ Go。`agentd` 单二进制 + 内嵌 SQLite；Mac 本地跑通，同一代码库�
 
 轻量预算先作为观测项：发布体积、冷/暖启动、空闲与稳态 RSS、常驻进程数、插件拉起耗时。指标在基准实现测量后再设门槛。**不为代码行数设硬指标**；只要求职责单一、可读可改。
 
-### 第三方库优先（重点）
+### 能用成熟库就不要重写
 
-**细节不需要自己处理，也不应该自造轮子。** 通用基础设施交给成熟库，Otto 自研的范围只限「架子机制」——Operation 状态机、版本化 SPI、双 Registry、能力投影与选择、plugin host 生命周期、门控/验证链与回放语义。
+SQLite、配置解析、schema 校验、CLI 等通用问题交给成熟库。Otto 自己实现的是项目特有的部分：Operation 状态机、SPI、Registry、能力选择、插件生命周期、权限检查、结果验证和回放。
 
 | 领域 | 处理原则 |
 |---|---|
@@ -58,13 +60,17 @@ Go。`agentd` 单二进制 + 内嵌 SQLite；Mac 本地跑通，同一代码库�
 | OS 隔离（Landlock 等） | 使用成熟绑定，不自己封装系统调用 |
 | 测试与契约校验 | `testing` + 现成断言/schema 工具 |
 
-**选型约束**：优先标准库与纯 Go、无 CGO 的库；只接受**进程内、无状态、不需要常驻服务**的依赖 —— 第三方库不等于外部中间件，「零常驻外部中间件」这条不变；每个依赖都要过[agent-v0.md](./agent-v0.md) 的许可证、NOTICE 与商标核查，并进依赖清单；依赖集中在少数边界模块（`core/store`、`core/pluginhost` 等），便于替换，不让库类型泄漏进 `spi/`。
+依赖优先选择标准库、纯 Go 和无 CGO 的实现。可以引入进程内库，但不能要求用户额外维护常驻服务。每个依赖都要检查许可证、NOTICE 和商标要求，并记入依赖清单。库的具体类型只留在 `core/store`、`core/pluginhost` 等边界模块中，不要泄漏到 `spi/`。
 
-**与轻量的关系**：用库减少自研代码量、减少边界 bug，通常是更轻的；代价是发布体积与依赖数量，这两项本就在[agent-v0.md](./agent-v0.md) 的 E 段性能基线里被记录与评审。禁止的是「为了少引一个库，自己重写一遍通用件」。
+引入库会增加发布体积和依赖数量，但通常比自己重写通用组件更省代码，也更可靠。体积和内存按 [V0 性能基线](./agent-v0.md) 实际测量，不为了少一个依赖重复造轮子。
 
-**数据库选型**：内嵌 SQLite，三个独立文件各自唯一所有者（见本文件「SQLite 与数据所有权」），统一用 `modernc.org/sqlite`：纯 Go 实现、无需 C 工具链、`FTS5` 已编译进驱动，`CGO_ENABLED=0` 即可同时构建 Mac/Linux 静态产物，与「单二进制」和「不为代码行数设硬指标」都相容。代价是不能加载 C 扩展（如 C 版 `sqlite-vec`），这与[agent-v0.md](./agent-v0.md)「V0 只做 FTS5 词法检索、向量后端后置」一致；将来若要向量检索，优先评估纯 Go/WASM 方案，并在固定问题集上以 Recall@k / MRR / noiseRate 与 WorkBuddy 基线对比、评测门通过后才考虑开启，不为了它重新引入 CGO。schema 迁移用成熟迁移库，各所有者独立完成迁移、备份与保留策略。
+数据库使用内嵌 SQLite。Session、公共记忆和 repo 索引分别保存在三个文件里，每个文件只有一个写入者，具体见下一节。
 
-**知识库口径**：知识库不是独立的数据库服务或向量库，而是 `knowledge` Capability 的 provider。V0 以进程内 `repo` provider 跑通接口、FTS5 与引用；V1 再通过版本化 SPI 把它迁成 `plugins/repo` 独立进程，内核上层 invocation 语义不变。repo 扫描语料 / 工程约定，遵守两层 ignore，把文件元数据、内容哈希、FTS5 索引与 `index_generation` 存进自己独占的 index DB。`agentd` 不查 provider 内部表，只复制本次实际使用的结果为 Run evidence。向量检索、重排和外部向量服务不进入 V0–V3，是否引入必须先通过固定问题集评测门。公共记忆从 V2 起是另一条写入路径，见 [agent-spi.md](./agent-spi.md)。
+驱动使用 `modernc.org/sqlite`。它是纯 Go 实现，内置 FTS5，不需要 C 工具链，Mac 和 Linux 都可以用 `CGO_ENABLED=0` 构建。代价是不能加载 `sqlite-vec` 这类 C 扩展。V0 本来就只做 FTS5；以后是否加入向量检索，要先看 Recall@k、MRR 和 noiseRate 的实际数据。schema 迁移、备份和保留策略由各数据库所有者负责。
+
+知识库不是单独部署的服务，而是一个 `knowledge` provider。V0 先用进程内 repo provider 跑通 FTS5 和引用；V1 再把它迁到独立插件进程，上层调用方式不变。
+
+repo provider 负责扫描文件和工程约定、处理 ignore、维护内容哈希、FTS5 索引和 `index_generation`。`agentd` 不读取它的内部表，只把本次回答实际使用的结果复制成 Run evidence。公共记忆从 V2 开始，使用另一条写入路径，见 [agent-spi.md](./agent-spi.md)。
 
 ### SQLite 与数据所有权
 
@@ -89,7 +95,7 @@ otto/
 ├── cmd/
 │   ├── agentd/main.go            # daemon 入口
 │   └── otto-eval/main.go         # V1：固定问题集与发布评测门 CLI
-├── spi/                          # ★ 协议单一真源
+├── spi/                          # 协议定义和生成类型都从这里来
 │   ├── plugin.schema.json
 │   ├── capability.schema.json   # Agent 可用能力的单一事实源
 │   ├── agent.schema.json        # Agent 配置
@@ -101,7 +107,7 @@ otto/
 │   ├── session.go                # Session 单写者 + SQLite checkpoint
 │   ├── gateway.go                # 本地 HTTP + SSE 接口
 │   ├── registry.go               # Capability / Contribution 注册、查询与停用
-│   ├── projection.go             # eligible → candidate → disclosed 模型能力面
+│   ├── projection.go             # 筛选本轮提供给模型的能力
 │   ├── pluginhost.go             # V1：握手、调用、取消、超时强杀、停止
 │   ├── inspector.go              # 所有 invocation 执行前的组合式门控
 │   ├── verifier.go               # schema / evidence / postcondition 最小验证
@@ -132,7 +138,7 @@ otto/
 │   └── plugins/repo/index.db     # 仅 repo 插件打开
 ├── tests/
     ├── spi/                      # 契约测试：插件实现必过
-    ├── fixtures/plugin-echo-tool # 异构 fixture，只用于证明 SPI 通用性
+    ├── fixtures/plugin-echo-tool # 用另一类插件检查 SPI 是否通用
     ├── architecture/room_test.go # V1 固化 Room / Session 不变量
     ├── security/                 # V1 S0；V2 Linux S1/S2
     └── e2e/                      # 加载仓库 → 回答并引用 → 重启恢复
@@ -142,11 +148,11 @@ otto/
 │   └── gate.yaml                 # V1：零容忍、绝对与相对门槛
 ```
 
-**关键取舍**：`core/` 扁平，不提前拆子目录；插件各自独立二进制，通过 stdio + JSON-RPC 通信，崩溃不拖垮内核，默认不常驻。
+`core/` 先保持扁平，等文件确实多起来再拆目录。插件各自是独立二进制，通过 stdio + JSON-RPC 通信，默认不常驻；插件崩溃也不应该拖垮内核。
 
-## 四、插件分类（搭架子前必须先定）
+## 四、插件贡献类型
 
-插件贡献分为 Agent Capability 与 Extension Contribution；下面是首批约定，不是封闭枚举。运行形态是另一个正交维度。
+插件可以提供两类东西：一类是模型完成任务时会使用的 Agent Capability；另一类是运行时自己使用的 Extension Contribution。下面列的是第一批类型，以后可以通过协议版本继续扩展。
 
 **Agent Capability：模型完成任务时可发现、选择或间接使用**
 
@@ -169,7 +175,7 @@ otto/
 
 Agent 角色配置、工程 convention 和 policy 都不是 Capability：Agent 决定默认能力策略；convention 作为 Knowledge 或 Skill 内容进入上下文；policy 始终由宿主执行。
 
-**运行形态（怎么跑）** —— 参考 Goose `ExtensionConfig` 三型
+**运行形态** —— 参考 Goose `ExtensionConfig` 三型
 
 | 形态 | 说明 |
 |---|---|
@@ -178,7 +184,7 @@ Agent 角色配置、工程 convention 和 policy 都不是 Capability：Agent �
 | `http` | V3+；用于远程插件，必须先具备认证、TLS、限流与身份映射 |
 | `wasm` | 后期选项（hyper-mcp / OpenCrust 路线），更轻且天然沙箱 |
 
-**判据仍是「机制在内核，实例在插件」**：Capability 与 Contribution 契约位于 SPI；索引、检索、企微和具体仓库适配由插件实现。内核负责发现、投影、授权、调用、验证与记录证据。
+Capability 与 Contribution 的契约放在 SPI；索引、检索、企微和具体仓库适配由插件实现。内核只负责发现、筛选、授权、调用、验证和保存证据。
 
 **Capability id 使用开放命名空间字符串，不做封闭枚举**，例如 `repo.search`、`repo.read`；`kind` 使用 `knowledge` / `skill` / `tool` / `delegate`。Registry 不按业务名称写 `switch`；新增全新 operation contract 仍需升级 SPI，不能用“只改声明”掩盖协议变化。
 

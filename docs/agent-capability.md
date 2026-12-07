@@ -2,15 +2,15 @@
 
 > Otto 文档集 · 索引见 [README.md](./README.md)
 
-**本文件是主角**：能力本体、每轮能力生命周期、六层体验链路与评测基线。插件协议只是能力的承载方式，不等于能力本身。
+本文定义 Agent 的能力类型、每轮的能力选择与调用流程，以及能力效果的评测方式。插件是能力的交付方式之一，不等同于能力本身。
 
 ## 一、Agent 能力体系
 
-**本章是主角，不是附录。** [目的](./agent-purpose.md)与[场景](./agent-scenarios.md)说明为什么做、做什么；架子、协议、数据所有权与安全等级，都是让这套能力体系可插拔的**底座与护栏**。目的是做一个**体验极致的 Agent**：高效完成专业任务，而不是「为了做 agent 而做 agent」。
+Otto 的实际体验取决于四项核心行为：找到相关知识、选择合适工具、遵循正确流程，并在满足完成条件时及时收敛。协议、存储和沙箱为这些行为提供运行基础与安全边界。
 
-**目标函数**：高正确率、少步数、少人工介入、答案可核对。「可接受时延与成本」由固定问题集上的 p50/p95 与 token 预算定义，基线建立后设回归阈值，未实测不宣称达标。通用性、轻量、安全、可回放是**护栏**，不是目标 —— 它们约束「不为了能力破坏架子」，不参与衡量任务完成得好不好。
+我们关注四件事：答案是否正确、用了多少步骤、需要用户介入多少次、结果能否核对。延迟和 token 成本在固定问题集上实际测量，建立基线后再设置回归阈值。通用性、轻量、安全和可回放属于基本约束，不能拿它们代替任务效果。
 
-### 能力与扩展点必须分层
+### 先分清“Agent 能力”和“运行时扩展”
 
 插件可以贡献很多东西，但不是所有贡献点都应直接成为模型可选择的能力：
 
@@ -25,9 +25,9 @@
 
 `Capability Registry` 只保存 **Agent Capability**；宿主扩展点进入 `Contribution Registry`。二者可以由同一插件 manifest 声明、共享生命周期基础设施，但不得共用模型可见性、选择与评测语义。
 
-### CapabilityDefinition：能力的单一事实源
+### CapabilityDefinition：能力的完整定义
 
-每项 Agent Capability 必须归一成一条 `CapabilityDefinition`，不能只靠插件名和自然语言描述：
+每项 Agent Capability 都要有一条 `CapabilityDefinition`。只给一个插件名或一段模糊介绍不够，至少要说明下面这些信息：
 
 | 字段组 | 最小字段 | 用途 |
 |---|---|---|
@@ -55,7 +55,7 @@ Skill 声明的 `allowed_tools` 只允许收窄当前 eligible Tool 集，不能
 
 ### 每一轮的能力生命周期
 
-以下十步是能力运行的单一真源，所有 Knowledge、Skill、Tool 都必须能映射进去：
+Knowledge、Skill 和 Tool 都走同一套流程。这样出了问题时，我们能知道它是在发现、选择、授权、执行还是验证阶段失败：
 
 1. **Installed**：校验 manifest、版本、来源、契约与平台安全等级；
 2. **Eligible**：全局启用集 ∩ Agent 策略 ∩ provider permissions ∩ Channel scope ∩ Session role ∩ Policy，得到资格集；
@@ -68,30 +68,45 @@ Skill 声明的 `allowed_tools` 只允许收窄当前 eligible Tool 集，不能
 9. **Recorded**：写入 Run 的 capability snapshot、invocation、结果、证据和指标；
 10. **Improved**：失败样本进入固定问题集；修改描述、选择策略或实现后跑回归。
 
-不得跳过第 6 步直接执行，也不得把“调用成功”当成“任务完成”。能力是否好用最终由第 8–10 步证明。
+第 6 步的授权不能跳过。“调用返回成功”也不等于任务已经完成，还要检查结果、保存证据，并通过评测观察长期效果。
 
-### 六层能力链路
+### 把“好用”拆成六个具体问题
 
 | 层 | 解决什么体验问题 | 核心机制 | 可验收指标 | 规划 |
 |---|---|---|---|---|
-| ① 检索 | 找得到、不塞噪音 | 稀疏 FTS5 + 相关性下限/覆盖率折扣 → 稠密 → RRF 融合 → 重排 → 注入上限 | Recall@k、MRR、noiseRate、引用可核对率 | V0 目标：FTS5 + 引用；其余后置 |
-| ② 上下文 | 装得下、不丢关键、不重复付费 | 三层组装 + 结构化压缩 + 预算提示 + append-only prefix 复用 | 压缩后成功率不降、首 token 前本地开销、cache 命中 | V0 目标：三层组装；压缩/预算提示后置 |
+| ① 检索 | 提升召回并控制噪声 | 稀疏 FTS5 + 相关性下限/覆盖率折扣 → 稠密 → RRF 融合 → 重排 → 注入上限 | Recall@k、MRR、noiseRate、引用可核对率 | V0 目标：FTS5 + 引用；其余后置 |
+| ② 上下文 | 保留关键信息并控制上下文成本 | 三层组装 + 结构化压缩 + 预算提示 + append-only prefix 复用 | 压缩后成功率不降、首 token 前本地开销、cache 命中 | V0 目标：三层组装；压缩/预算提示后置 |
 | ③ 能力与工具 | 知道有哪些能力、用对工具、按 SOP 做事 | CapabilityDefinition、候选检索、模型投影、defer、`SKILL.md` 三级披露 | 能力选对率、无关能力注入数、SOP 遵循率 | V0：内置 Knowledge；V1：Knowledge/Skill/Tool + 两级披露 |
-| ④ 循环 | 少走弯路、知道收尾 | Operation 清单 + 执行前门控 + 最小结果验证 + 收敛判据 | 平均步数、token、任务成功率、空转率 | V0：只读最小循环；V1：完整门控、验证与 checkpoint |
-| ⑤ 记忆沉淀 | 越用越好、不重复犯错 | 最小公共记忆、人工批准、注入回放 | 跨会话复用率、错误记忆注入率、版本可回放 | V2：公共记忆与个人连续性 |
+| ④ 循环 | 减少无效探索并及时收敛 | Operation 清单 + 执行前门控 + 最小结果验证 + 收敛判据 | 平均步数、token、任务成功率、空转率 | V0：只读最小循环；V1：完整门控、验证与 checkpoint |
+| ⑤ 记忆沉淀 | 跨会话复用已确认信息 | 最小公共记忆、人工批准、注入回放 | 跨会话复用率、错误记忆注入率、版本可回放 | V2：公共记忆与个人连续性 |
 | ⑥ 回放评测 | 能定位为什么没做好，能迭代 | Run trace + 固定问题集 + 脚本化评测门 | 评测通过才允许改能力描述、选择策略或实现 | V0：最小问题集；V1：WorkBuddy 基线与发布门 |
 
-**体系化的判据**：不是「有没有这些功能」，而是每一层都能回答「解决哪种退化 → 用什么机制 → 怎么证明变好」。上表指标在固定问题集上测量；V0 记录最小结果与零容忍，V1 增加 WorkBuddy 同题基线、统一 `otto-eval` 与发布 gate，此后修改默认策略或开启新检索后端必须过评测门，V1 起设回归阈值。参照 Goose 20 个 `ops_*` 的思路：把 Agent 在长任务里的每种退化（上下文撑爆、只思考不回答、探索不收敛、工具返回过大、旧证据变噪音）识别出来，做成有阈值、有兜底、可观测的 Operation；V0 的 Operation 清单与阈值在 `core/loop.go` 落地时逐项定义（至少含 `max_turns`、停止判据、deadline、响应字节上限），每项必须有触发条件、上限与兜底。
+每一层都要明确三个方面：需要解决的问题、采用的机制和可验证的指标。V0 记录最小结果和安全底线；V1 加入 WorkBuddy 同题基线、统一的 `otto-eval` 和发布检查。此后修改默认策略或检索后端均需执行回归评测。
+
+长任务常见的问题包括：上下文过长、模型一直分析却不回答、探索不收敛、工具返回太大、旧证据干扰当前任务。可以参考 Goose 的做法，把每类问题做成独立 Operation，并为它写清触发条件、上限和失败后的处理方式。V0 至少要定义 `max_turns`、停止条件、deadline 和响应大小上限。
 
 ### 参考与取长补短
 
-**值得抄**（本地源码实证）：Goose `thinking_recovery`（最多 3 次）、`context_relevance`（`KEEP_LAST=6` / `MAX_CANDIDATES=12` / `EXCERPT_CHARS=800`）、`tool_pair_compaction`、`auto_effort`、`stop_hook`、`retry`；`moim.rs` 的 turn-budget 提示；`oi-kit-context-management` 的 `StructuredSummary` 九类字段与 `[0,10,20,50,100]` 渐进丢弃 tool response；`large_response_handler` 超 20 万字符只回引用；`skills/discovery.rs` 的 frontmatter。OpenHarness `services/compact` 的 microcompact → full LLM 结构化摘要 → 超阈值自动触发；`memory/relevance.py` 注入选择带 freshness。**核心是抄「把退化变成 Operation」的方法，不是抄实现。**
+下面这些做法值得参考：
 
-**只取思想、不抄**：32 万行 / 15 crate 的规模、54 命令与 TUI、Desktop / ACP / 遥测。两者检索层都偏弱（MCP 工具、grep/ripgrep + ToolSearch），没有稀疏+稠密融合、重排与评测门；回放评测也不成体系。
+- Goose 把“思考卡住、上下文过长、工具结果太大、任务不收敛”等问题拆成独立 Operation；
+- `moim.rs` 会根据剩余轮次提醒模型收尾；
+- `oi-kit-context-management` 使用结构化摘要，并逐步丢弃旧的工具响应；
+- 大响应不直接塞回上下文，而是落盘后只返回引用；
+- Agent Skills 通过 frontmatter 先暴露少量 metadata，需要时再加载正文；
+- OpenHarness 先做轻量压缩，超过阈值后再做完整结构化摘要，记忆检索还会考虑新鲜度。
 
-**我们能赢的地方**：两者都是通用编码助手，Otto 不在工具数量或 UI 上竞争，优势只能来自**领域纵深** —— `repo` Source + 混合检索 + 引用可核对；工程约定与排查 SOP（`CODEBUDDY.md` / `AGENTS.md` / `SKILL.md`）；公共记忆把已确认结论沉淀成可注入、可追责、可回放的知识；Run 全量回放 + 固定问题集评测门让答案质量可度量、可迭代。靶场就是 genie 这类有明确领域语料和工程约定的仓库。**落地路径**：V0 先证明内置 repo Knowledge + 引用可核对；V1 再实现 Knowledge/Skill/Tool 通用平台和发布评测门；V2 加公共记忆与个人助手；V3 加 Delegate/Room 与渠道。稠密检索和重排只在实测证明收益后进入。未走到对应阶段不宣称该项优势。
+这里借鉴的是“将常见退化拆分处理”的方法，不直接复用具体实现和默认参数。
 
-### Agent 与 Session 的绑定决策
+不采用它们庞大的工程规模、完整命令集、TUI、Desktop、遥测和生态绑定。检索与评测也会按 Otto 自己的问题集重新设计。
+
+### Otto 的初期重点
+
+Otto 不和通用编码助手比工具数量或界面。它先把仓库知识和工程约定用好：检索结果带可核对引用，能读取 `CODEBUDDY.md`、`AGENTS.md` 和 `SKILL.md` 里的规则，并把确认过的结论留给以后使用。genie 这类有大量工程文档和约定的仓库正好适合作为测试场景。
+
+实现顺序是：V0 做内置 repo Knowledge 和引用；V1 做通用 Knowledge、Skill、Tool 与发布评测；V2 加公共记忆和个人助手；V3 加 Delegate、Room 和渠道。稠密检索与重排等优化，等实际数据表明确有收益再做。
+
+### Agent 配置与 Session 的关联
 
 1. Session 创建时绑定不可变的 `agent_id@version`；
 2. Run 开始时计算并固化 `capability_snapshot`，包括定义版本、provider、tool schema hash 和有效策略；
@@ -99,8 +114,10 @@ Skill 声明的 `allowed_tools` 只允许收窄当前 eligible Tool 集，不能
 4. 恢复 Session 默认继续使用原 Agent 版本；升级必须显式执行 `migrate`，并记录旧新版本；
 5. 同一 Session 仍为单写者；Room 通过 branch/snapshot 使用它，不复制可写状态。
 
-### 分期评测口径
+### 分版本评测要求
 
 固定问题集从 genie 真实问题取（门禁规则、路由型排查、代码边界等），同一组题跑 Otto 与 WorkBuddy 基线。每个 case 至少包含 input、允许数据源、期望事实、必需/禁止能力、引用断言和拒答条件。指标统一为正确率、引用可核对率、任务成功率、能力选对率、平均步数/token、人工介入率、Recall@k / noiseRate 和答不上来时不编造。
 
-V0 只建立 10–20 个问题的最小结果记录和零容忍规则；V1 增加 WorkBuddy 同题基线、统一 `otto-eval`、机器可读结果与发布 gate。此后修改 CapabilityDefinition、候选排序、Tool schema、Skill 内容、默认策略或检索后端时必须回归。详细分期见 [agent-roadmap.md](./agent-roadmap.md)，V0 判据见 [agent-v0.md](./agent-v0.md)。
+V0 先建立 10–20 个问题的最小结果记录和安全底线。V1 再加入 WorkBuddy 同题基线、统一的 `otto-eval`、机器可读结果和发布检查。
+
+V1 之后，只要修改 CapabilityDefinition、候选排序、Tool schema、Skill 内容、默认策略或检索后端，都要重新跑评测。详细安排见 [agent-roadmap.md](./agent-roadmap.md)，V0 要求见 [agent-v0.md](./agent-v0.md)。

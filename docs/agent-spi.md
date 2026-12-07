@@ -2,11 +2,11 @@
 
 > Otto 文档集 · 索引见 [README.md](./README.md)
 
-V1 起落地的五份 schema、能力投影、调用信封、动态加载和 plugin host，以及 V2 记忆语义；安全审批相关见 [agent-security.md](./agent-security.md)，版本边界见 [agent-roadmap.md](./agent-roadmap.md)。
+这篇记录跨进程插件真正需要遵守的协议，包括五份 schema、调用格式、进程生命周期和能力筛选规则。插件从 V1 开始实现；公共记忆从 V2 开始。安全规则见 [agent-security.md](./agent-security.md)，版本安排见 [agent-roadmap.md](./agent-roadmap.md)。
 
 ## 一、SPI 五份 schema（字段草案）
 
-### 1. `plugin.schema.json` — 插槽协议
+### 1. `plugin.schema.json` — 插件清单
 
 ```json
   {
@@ -39,7 +39,7 @@ V1 起落地的五份 schema、能力投影、调用信封、动态加载和 plu
 
 字段来源：Goose `ExtensionConfig` 三型与 `available_tools` 白名单、Cursor/Agent Skills 的贡献点与渐进式披露、OpenHarness `plugin.json` 清单。`permissions` 必须编译为当前平台可验证的 enforcement plan；若声明所需等级高于当前 S0/S1/S2 能力，插件拒绝启动，不能把字符串声明当成已经隔离。
 
-**清单与 schema 的关系**：`plugin.schema.json` 是 `spi/` 里的**协议定义**（唯一真源），每个插件目录下的 `plugin.yaml` 是它的**实例清单**，字段按 schema 校验；生成 Go 类型只从 schema 出发，不解析各个 yaml。
+`plugin.schema.json` 定义协议字段，每个插件目录里的 `plugin.yaml` 填写实际值。宿主先用 schema 校验 yaml，再加载插件。Go 类型也从 schema 生成，避免手写结构与协议不一致。
 
 `contributes.capabilities` 引用 Agent 可用的 `CapabilityDefinition`；`contributes.extensions` 声明 `channel`、`hook`、`model.provider`、`scheduler` 等宿主扩展点。二者共享插件生命周期，但只把前者放进 Capability Registry 和模型投影。
 
@@ -99,7 +99,7 @@ Contribution Registry 从 V1 起直接由已校验 manifest 建立，不另增 R
 
 `description` 必须同时说明“做什么”和“何时使用”；`when_not_to_use` 用于降低误选。`behavior` 与 cost hints 只参与候选排序和 UI，不构成授权依据。未知 `kind` 可以注册和查询，但只有宿主支持其 operation contract 时才能进入模型投影。
 
-### 动态加载与自我扩展（内核基础能力）
+### 插件安装与注册流程
 
 ```
 轨迹/人工提交 → 声明式产物 → tests/spi 契约测试 → 策略门 → 人工审批
@@ -116,9 +116,10 @@ Contribution Registry 从 V1 起直接由已校验 manifest 建立，不另增 R
 | 声明式优先 | `plugin.yaml` / `SKILL.md` / recipe YAML 是纯数据热加载，无需编译器，与轻量预算相容 |
 
 **后置**：产物沉淀（L2）、自动生成并编译插件（L3）不进 V1；**自改内核（L4）明确排除**。
-### V1 plugin host 协议上限
 
-V1 只实现以下 JSON-RPC 方法，避免先把 plugin host 做成完整分布式运行时：
+### V1 RPC 范围
+
+V1 只实现下面五个 JSON-RPC 方法。先满足本地插件需要，不把 plugin host 做成一套分布式系统：
 
 | 方法 | 语义 |
 |---|---|
@@ -159,7 +160,7 @@ V1 只实现以下 JSON-RPC 方法，避免先把 plugin host 做成完整分布
 
 #### Registry 到模型的能力投影
 
-宿主每个 Run 按 [agent-capability.md](./agent-capability.md) 的十步生命周期生成模型可见面：
+每个 Run 开始时，宿主从 Registry 中筛出本轮可以让模型看到的能力：
 
 1. 先计算完整 eligible set；V1 的单 CLI principal 下，Channel 与 Session role 求交退化为固定本地身份，但仍写入 snapshot；
 2. 按用户意图从 discovery metadata 检索候选，确定性排序并限制候选数与 token；
@@ -169,11 +170,16 @@ V1 只实现以下 JSON-RPC 方法，避免先把 plugin host 做成完整分布
 6. 同名能力以完整 `provider/id@version` 区分；默认实现由 Agent 配置决定，不允许按注册顺序抢占；
 7. Run 记录 eligible、candidate、disclosed、selected 与 rejected reason，便于评测工具选对率。
 
-**与 MCP 的关系**：这里用的是 Otto 自有的版本化 SPI + 上述五个 JSON-RPC 方法，**不是 MCP 协议**，也不把 `agentd` 做成 MCP server。MCP 是「模型 ↔ 工具」协议，Otto SPI 是「宿主 ↔ 插件」协议，同时承载 Agent Capability 与宿主 Extension Contribution，并额外携带 manifest 哈希、enforcement plan、S0/S1/S2 等级探测与审批链；只有 Capability Registry 中的模型可见子集会投影成工具或技能。MCP server 可作为 `tool` 插件被封装进来；完整 MCP 适配属 V1。
+#### 与 MCP 的关系
+
+Otto SPI 不等同于 MCP，`agentd` 也不是 MCP server。MCP 主要定义模型与工具之间的调用方式；Otto SPI 定义宿主与插件之间的管理协议，并额外处理插件版本、manifest 哈希、安全等级和审批。
+
+MCP server 可以包装成一种 `tool` 插件接入 Otto。只有 Capability Registry 中允许模型看到的部分，才会进一步变成模型工具或 Skill。
 
 进程退出就是 V1 的健康信号；不实现独立心跳。崩溃后本次调用失败并记录审计，不自动重启，下一次显式调用可重新拉起。V1 不实现协议级流式传输、复杂背压、远程 HTTP 插件、自动重试、热升级迁移或通用资源调度；这些能力只有出现真实场景后才进入后续版本。
 
 `initialize` 请求固定包含宿主 SPI 版本范围、支持的 capability contract 版本、平台与 S0/S1/S2 探测结果、最大消息字节数和可用 feature flags；响应包含插件版本、manifest 哈希、要求的版本范围和 feature flags。版本无交集、哈希不匹配或安全等级不足时返回稳定错误码并终止进程。协商结果写入 `Run.capability_snapshot`，不能只存在内存中。
+
 ### 3. `agent.schema.json` — Agent 配置（一等概念）
 
 ```json
@@ -191,6 +197,7 @@ V1 只实现以下 JSON-RPC 方法，避免先把 plugin host 做成完整分布
 Agent 是**可复用配置，不是 Capability、进程或状态所有者**；`capabilities` 与全局启用集求交得到有效能力集（见本文件「启用集与作用域」），`model` 交由统一模型网关选择 provider，`context` 决定该 Agent 的上下文与记忆策略。
 
 Session 创建时固定 `agent_id@version`。Run 开始时计算并保存不可变的 `capability_snapshot`；运行中的 Registry、Agent 或 policy 变化不影响当前 Run。Session 恢复默认继续使用原版本，升级必须显式 `migrate` 并记录前后版本。
+
 ### 4. `message.schema.json` — 统一 Message
 
 ```json
@@ -207,6 +214,7 @@ Session 创建时固定 `agent_id@version`。Run 开始时计算并保存不可�
 ```
 
 V0 的 `parts` 只实现 `text`；新增图片和文件时通过 schema 小版本增加对应 variant。`session_key` 由 `channel + chat_id` 派生；`identity` 贯穿 trace 与权限求交。
+
 ### 5. `run.schema.json` — Run / Turn / 治理字段
 
 ```json
@@ -247,16 +255,18 @@ V0 的 `parts` 只实现 `text`；新增图片和文件时通过 schema 小版�
 ```
 
 V0 只保存 Agent/模型/提示版本、repo invocation 与 evidence；V1 补齐 `trace_id`、预算、能力候选/披露/选择快照、插件与协商哈希、策略版本；V2 加 `memory_refs`。本地模式只有一个 principal；远程身份隔离随 V3 远程入口进入。
-### 状态栏与状态投影
 
-状态栏是 `channels/cli` 的**只读状态投影**（CLI 底部一行），数据源使用 `run.schema.json` 规划的 `budget` / `metrics` / `capability_snapshot` / `memory_refs` / `decision.security_level` / replay 版本 —— 不新增状态所有者，不新建表，也不写进 `otto.db` 之外的存储。
+### CLI 状态栏
+
+状态栏就是 CLI 底部的一行只读信息。它直接读取 Run 已有的 budget、metrics、capability snapshot、memory refs 和安全等级，不单独建表，也不保存第二份状态。
 
 V0 最小状态行只显示当前模型、Session、`steps` 与 token 用量；V1 增加有效能力集、安全等级和在跑插件；V2 再显示审批模式。状态增量走本地 SSE，按整秒边界节流刷新，避免每次消息更新都重渲染同一文案。
 
 **V0 不做**：自定义 `statusLine` 外部脚本命令、ANSI 主题定制、仪表盘和客户端状态栏。
 
-**对 Agent 能力的真实提升不在状态栏本身**：状态栏只是给人看；后续把同一份状态投影做成 **turn-budget 提示注入上下文**，让模型在预算偏低时减少探索并聚焦收尾。两者共用一份只读投影，避免 UI 与提示各算一套口径。
-### 记忆分层与公共记忆
+状态栏本身只方便人查看。后续可以把同一份预算信息放进模型上下文，提醒模型在剩余步骤不多时减少探索、尽快收尾。CLI 和模型必须读取同一份数据，不能各算一套。
+
+### 三种记忆
 
 | 层 | 范围 | 谁写 | 例子 |
 |---|---|---|---|
@@ -264,7 +274,7 @@ V0 最小状态行只显示当前模型、Session、`steps` 与 token 用量；V
 | Agent 私有记忆 | 单 Agent、跨会话 | 该 Agent（受控） | 偏好、习惯、该 Agent 的排查结论 |
 | **公共记忆** | 全局，跨会话 / 跨 Agent 共享 | 受控写入 + 校验/审批 | 环境事实、项目约定、领域知识、已确认结论 |
 
-**与 RAG 的区别**：RAG Source 是外部只读语料；公共记忆是系统内沉淀的**可写知识资产**，两者都通过检索注入上下文，但写入路径完全不同。
+RAG Source 是外部只读资料；公共记忆是用户或 Agent 在系统里留下、以后还会继续使用的信息。两者都会经过检索进入上下文，但写入和管理方式完全不同。
 
 **与状态所有者的边界**：公共记忆不是 Session 状态，不改变「Session 唯一状态所有者」；它由 `modules/memory` 独占 `memory.db`，Agent 只读注入，写入需显式权限或审批。
 
@@ -276,7 +286,7 @@ V0 最小状态行只显示当前模型、Session、`steps` 与 token 用量；V
 | 可回放 | `Run.memory_refs` 记录该次注入了哪些公共/私有记忆条目，写入 checkpoint，保证回放结论一致（呼应 `operation_note` / `capability_snapshot`） |
 | 可治理 | 可编辑、可回退、可查历史；记忆错了能定位到具体条目改，而不是整库清空 |
 
-V2 实现**最小公共记忆闭环**：
+V2 先实现下面五个动作：
 
 1. `propose`：用户手工创建，或 Agent 只能提出候选，不得自动写成事实；
 2. `approve`：用户明确批准后才进入可检索状态；审批自动模式开启且命中 `auto_scope` 时由宿主自动批准并记审计；
@@ -286,15 +296,16 @@ V2 实现**最小公共记忆闭环**：
 
 V2 scope 只做 `project` 与 `global`，每条必须包含 `source`、`author`、`created_at`、`version`、`status` 和可选 `expires_at`。自动提炼、Agent 私有长期记忆、冲突合并、遗忘评分、verifier 和批量治理按真实数据逐项后置。
 
-**可参考实现（本地源码核实）**：OpenHarness `memory/` 共 13 个文件 / 1,564 行，`schema.py` 定义 `MemoryScope = private/project/team` 与 `MemoryType = user/feedback/project/reference`，frontmatter 带 `source / signature / created_at / updated_at / ttl_days / supersedes / tags`；`team.py` 是共享 vault，含六条密钥规则扫描与路径穿越/symlink 逃逸校验；`agent.py` 是 Agent 私有 vault；`relevance.py` 做注入选择（默认最多 5 条）与 freshness；`usage.py` 记 recalled 条目并按 60 天未用清理。**抄字段语义与规则，不抄 Markdown 文件存储**（Otto 用 SQLite）。Goose 侧可参考 `oi-kit-context-management` 的结构化摘要（`StructuredSummary` 九类字段、从中间往外渐进丢弃 tool response）与 `goose-mcp/memory` 的最小 category 接口；其 `remember/retrieve/remove` 三工具没有 scope、版本与审批，不作为公共记忆治理范本。
-### 启用集与作用域（两级求交）
+OpenHarness 的 memory 模块可以参考：它区分 private、project、team 三种范围，记录来源、版本、过期时间和替代关系，也检查密钥与路径逃逸。Otto 借鉴这些字段和治理规则，但使用 SQLite，不直接复用其 Markdown 存储。Goose 的结构化摘要和渐进丢弃工具响应也值得参考；它的 `remember/retrieve/remove` 接口没有 scope、版本和审批，因此不能直接作为 Otto 的公共记忆方案。
+
+### 能力资格与作用域
 
 | 层级 | 谁决定 | 含义 |
 |---|---|---|
 | **全局启用集** | 用户 / 部署配置 | 哪些 Capability provider 被允许使用 |
 | **Agent 启用集** | Agent 配置 | 该 Agent 能使用哪些 Capability |
 
-**eligible set = 全局启用集 ∩ Agent 启用集 ∩ provider permissions ∩ Channel scope ∩ Session role ∩ Policy**，只收窄不放大；Run 进一步记录 candidate / disclosed / selected / rejected。完整公式从 V1 落地；V0 只有固定 Agent、内置 repo Knowledge 和本地 CLI principal。
+一项能力只有同时满足全局设置、Agent 配置、provider 权限、Channel 范围、Session 角色和安全策略，才能被调用。任何一层都只能减少权限，不能增加权限。Run 还会记录候选、已展示、已选择和被排除的能力。完整规则从 V1 实现；V0 只有固定 Agent、内置 repo Knowledge 和本地 CLI 用户。
 
 - 启用/停用是 Registry 的状态变更，daemon 不重启；已开始的 Run 使用冻结 snapshot；
 - Inspector 在任何 invocation 前检查能力是否 eligible、参数是否符合 contract，未启用即拒绝；
@@ -302,7 +313,8 @@ V2 scope 只做 `project` 与 `global`，每条必须包含 `source`、`author`�
 - 默认收窄：新建 Agent 不自动继承全部 Capability，显式声明才启用。
 
 这套求交规则同时落实插件平级、能力选择和安全验收中的权限约束，也是插件启停后新 Run 能力即时收窄的依据。
-### 自我迭代分层（完整口径）
+
+### 自动扩展做到哪一步
 
 | 层 | 内容 | 归属 |
 |---|---|---|
