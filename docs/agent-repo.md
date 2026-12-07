@@ -209,7 +209,26 @@ maintainer_entry / current runtime signal
 - 行号 1-based、闭区间；
 - Evidence 另存 content hash、generation 与 live revision，不能只靠 URI 判断内容相同。
 
-## 八、分期
+## 八、V0 检索策略（按首次实测收敛）
+
+`eval/README.md` 的首次基线（genie @ 固定 commit，15 条 probe，k=10）给出以下事实：
+
+| 指标 | 实测 |
+|---|---|
+| mean Recall@10 | 0.667 |
+| mean MRR | 0.485 |
+| mean noiseRate | 0.593 |
+| `path` / `exact` | 5/5 召回，Recall@10 = 1.00 |
+| `fts` | 10 条中 5 条召回为 0 |
+
+`unicode61` 分词实测：`check-issue-quality-gate` 拆为 `check/issue/quality/gate`，`repo.search` 拆为 `repo/search`，`ConversationEngine` 保持 `conversationengine`（camelCase 不拆），**中文整句成为一个 token**。因此：
+
+1. `path` 与 `exact` 是 V0 引用与冒烟的主力，按 [repo.search 契约](#二repo_search) 的 exact → path → FTS 稳定优先级合并；
+2. `fts` 必须带相关性下限与覆盖率折扣，不使用裸 OR 拼接；标识符走规范化辅助列（小写、camelCase 边界拆分、`_` / `-` 归一化），与契约一致；
+3. 中文自然语言整句查询在 V0 走 `exact` / `path` 或明确拒答，不宣称语义检索；`trigram` 与稠密检索按分期表在 lexical probe 证明不足后再评估；
+4. 每次改动分词器、相关性下限、覆盖率折扣或排序，都必须在同一 probe 集上回归并保留 `eval_run_manifest`。
+
+## 九、分期
 
 | 版本 | 范围 |
 |---|---|

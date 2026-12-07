@@ -51,3 +51,18 @@ go build -o /tmp/otto-probe ./tools/probe
 4. 中文整句查询在 V0 应走 `exact`/`path` 或明确拒答，不宣称语义检索能力。
 
 这是 **测量工具的基线**，不是 `repo.search` 的最终实现结论；后续改动检索策略必须在同一 probe 集上回归。
+
+## 已知性能风险（2026-12-07）
+
+`core` 的生产 `RepoProvider` 用 `modernc.org/sqlite` 对 genie（约 4 万个文本文件）建全文索引时，
+即使改成单事务批量提交，**8 分钟仍未完成**；`tools/probe` 的等价索引约 598 MB。
+纯 Go SQLite 的 FTS5 写入明显慢于 C 版，这直接影响 [V0 完成条件](../docs/agent-roadmap.md) 里的「首次建库耗时」与 [E 段性能基线](../docs/agent-v0.md)。
+
+因此：
+
+- `go test ./...` 的日常门禁用 `core.TestRepoProviderContract` 的小 fixture（path/exact/fts、CJK 整句、live hash、路径逃逸、`.env` 不进索引、增量 generation），秒级完成；
+- 全量 probe 回归改为显式 `OTTO_TEST_FULL_PROBES=1`，并用 `OTTO_TEST_INDEX` 复用已建索引；
+- 在索引性能解决前，基线仍以 `tools/probe run` 的实测为准，不把「8 分钟未完成」当作通过。
+
+后续候选：限制索引文本类型与单文件大小、分片/分批 generation、把 `normalized_identifiers` 移出 FTS5 主表、或评估其它纯 Go 索引后端。
+
