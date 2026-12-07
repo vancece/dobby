@@ -2,7 +2,7 @@
 
 > Otto 文档集 · 索引见 [README.md](./README.md)
 
-这篇记录跨进程插件真正需要遵守的协议，包括五份 schema、调用格式、进程生命周期和能力筛选规则。插件从 V1 开始实现；公共记忆从 V2 开始。安全规则见 [agent-security.md](./agent-security.md)，版本安排见 [agent-roadmap.md](./agent-roadmap.md)。
+这篇记录跨进程插件真正需要遵守的协议，包括五份 schema、调用格式、进程生命周期和能力筛选规则。`repo.route`、owner registry 与 Claim verifier 是 V1 内置能力；外部插件 / SPI、Skill / Tool、Inspector、checkpoint 与同步只读 Delegate 从 V2 开始；公共记忆和后台 Delegate / worktree 从 V3 开始；远程 identity、Room 与 Channel 从 V4 开始。安全规则见 [agent-security.md](./agent-security.md)，版本安排见 [agent-roadmap.md](./agent-roadmap.md)。
 
 ## 一、SPI 五份 schema（字段草案）
 
@@ -19,12 +19,12 @@
     "entry": "./bin/plugin-repo",
     "contributes": {
       "capabilities": [
+        { "id": "repo.route", "definition": "./capabilities/repo-route.json" },
         { "id": "repo.search", "definition": "./capabilities/repo-search.json" },
         { "id": "repo.read", "definition": "./capabilities/repo-read.json" },
         { "id": "repo.troubleshoot", "definition": "./capabilities/repo-troubleshoot.json" }
       ],
       "extensions": [],
-      "triggers": ["onRepoLoaded", "onSessionStart", "onMessage", "onCron"],
       "permissions": {
         "fs": ["read:<repo_root>"],
         "net": "none",
@@ -32,20 +32,21 @@
       },
       "configSchema": "repo.schema.json"
     },
-    "activation": ["onRepoLoaded"],
     "timeout_ms": 5000
   }
 ```
+
+上例是 V2 外部 repo 插件的完整清单；V0 使用进程内 `repo.search/read`，V1 再提供内置、`host_only` 的 `repo.route`。V2 迁到 stdio 插件时保持这些 operation 的既有 schema 与语义，不要求 `repo.troubleshoot`。
 
 字段来源：Goose `ExtensionConfig` 三型与 `available_tools` 白名单、Cursor/Agent Skills 的贡献点与渐进式披露、OpenHarness `plugin.json` 清单。`permissions` 必须编译为当前平台可验证的 enforcement plan；若声明所需等级高于当前 S0/S1/S2 能力，插件拒绝启动，不能把字符串声明当成已经隔离。
 
 `plugin.schema.json` 定义协议字段，每个插件目录里的 `plugin.yaml` 填写实际值。宿主先用 schema 校验 yaml，再加载插件。Go 类型也从 schema 生成，避免手写结构与协议不一致。
 
-`contributes.capabilities` 引用 Agent 可用的 `CapabilityDefinition`；`contributes.extensions` 声明 `channel`、`hook`、`model.provider`、`scheduler` 等宿主扩展点。二者共享插件生命周期，但只把前者放进 Capability Registry 和模型投影。
+`contributes.capabilities` 引用 Agent 可用的 `CapabilityDefinition`。V2 外部插件只能声明能力，不能注册 `onMessage`、Hook 或其他宿主事件回调；`channel`、`hook`、`model.provider`、`scheduler` 与 triggers 均为 builtin-only 扩展点，不出现在外部插件 manifest。`contributes.extensions` 在 V2 外部插件中必须为空，只有能力进入 Capability Registry 和模型投影。
 
-Contribution Registry 从 V1 起直接由已校验 manifest 建立，不另增 RPC；`capabilities/list` 用于核对插件运行时实际提供的 Agent Capability，结果必须是 manifest 声明的子集。
+Contribution Registry 从 V2 起直接由已校验 manifest 建立，不另增 RPC；`capabilities/list` 用于核对插件运行时实际提供的 Agent Capability，结果必须是 manifest 声明的子集。
 
-**动态加载字段**：`origin`（`human` / `generated`）、`provenance`（来源、生成者、父版本）与 `version` 一起构成**可追溯、可回滚**的基础；Registry 按 `origin` 过滤，生成物一律走审批链。V1 只存字段与执行审批，不实现自动生成。
+**动态加载字段**：`origin`（`human` / `generated`）、`provenance`（来源、生成者、父版本）与 `version` 一起构成**可追溯、可回滚**的基础；Registry 按 `origin` 过滤。`origin=generated` 默认不可执行，只能保存、检查和跑隔离契约测试；经人工审批并显式提升为可执行版本后才能进入启用集。V2 只存字段与执行审批，不实现自动生成。
 
 ### 2. `capability.schema.json` — Agent 能力定义
 
@@ -67,8 +68,20 @@ Contribution Registry 从 V1 起直接由已校验 manifest 建立，不另增 R
     "search": {
       "input_schema": {
         "type": "object",
-        "properties": { "query": { "type": "string", "minLength": 1 } },
-        "required": ["query"],
+        "properties": {
+          "query": { "type": "string", "minLength": 1 },
+          "modes": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "enum": ["path", "exact", "fts"] }
+          },
+          "path_prefix": { "type": ["string", "null"] },
+          "glob": { "type": ["string", "null"] },
+          "max_hits": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 },
+          "index_generation": { "type": "string", "minLength": 1 }
+        },
+        "required": ["query", "modes", "index_generation"],
         "additionalProperties": false
       },
       "output_schema": { "$ref": "search-result.schema.json" },
@@ -99,11 +112,15 @@ Contribution Registry 从 V1 起直接由已校验 manifest 建立，不另增 R
 
 `description` 必须同时说明“做什么”和“何时使用”；`when_not_to_use` 用于降低误选。`behavior` 与 cost hints 只参与候选排序和 UI，不构成授权依据。未知 `kind` 可以注册和查询，但只有宿主支持其 operation contract 时才能进入模型投影。
 
+V2 Registry 只接受 `read_only=true`、`destructive=false` 且无外部副作用的 Tool；manifest 与 runtime list 声明不一致时拒绝注册。副作用 Tool 必须等 V3 的 EffectIntent、幂等键、receipt 与崩溃对账契约就绪后才可启用。
+
+`repo.search` 的事实源是 [仓库 Provider 契约](./agent-repo.md)：`modes` 只接受 `path | exact | fts`，Run 绑定已提交的 `index_generation`；输出必须包含实际 `generation`，每个 hit 包含 `source_uri`、路径、行范围、`indexed_hash`、`match_kind`、分数与摘录。这里不另维护一套简化语义。
+
 ### 插件安装与注册流程
 
 ```
 轨迹/人工提交 → 声明式产物 → tests/spi 契约测试 → 策略门 → 人工审批
-  → Capability / Contribution Registry 注册 → 激活事件拉起 stdio 进程 → 新 Run 生效
+  → Capability / Contribution Registry 注册 → 首次显式 invocation 按需拉起 stdio 进程 → 新 Run 生效
   → 轨迹回流（run.metrics）
 ```
 
@@ -115,11 +132,11 @@ Contribution Registry 从 V1 起直接由已校验 manifest 建立，不另增 R
 | 内核只读 | 只能经 `spi/` 改注册表；生成物按不可信输入处理，审批门不可跳过 |
 | 声明式优先 | `plugin.yaml` / `SKILL.md` / recipe YAML 是纯数据热加载，无需编译器，与轻量预算相容 |
 
-**后置**：产物沉淀（L2）、自动生成并编译插件（L3）不进 V1；**自改内核（L4）明确排除**。
+**后置**：产物沉淀（L2）、自动生成并编译插件（L3）不进 V2；**自改内核（L4）明确排除**。
 
-### V1 RPC 范围
+### V2 RPC 范围
 
-V1 只实现下面五个 JSON-RPC 方法。先满足本地插件需要，不把 plugin host 做成一套分布式系统：
+V2 只实现下面五个 JSON-RPC 方法。先满足本地插件需要，不把 plugin host 做成一套分布式系统：
 
 | 方法 | 语义 |
 |---|---|
@@ -128,6 +145,8 @@ V1 只实现下面五个 JSON-RPC 方法。先满足本地插件需要，不把 
 | `capability/invoke` | 一次有界请求/响应；宿主限制并发数、响应字节数和 deadline |
 | `capability/cancel` | 尽力取消指定 invocation；超过 grace period 后宿主终止插件进程 |
 | `shutdown` | 请求插件清理退出；超时后强杀 |
+
+V2 每个 `plugin id@version` 最多一个宿主进程，且该进程 **单路串行**：同一时刻只允许一个 in-flight invocation，等待调用停留在宿主有界队列中，尚未创建 Invocation 的执行态。这样 cancel grace 超时后强杀进程只会影响当前 invocation；宿主将它 finalization 后才处理下一项。多路复用、per-invocation 进程和跨 Session 并发均不在 V2，未来若开放必须先定义进程故障时所有受影响 invocation 的批量 finalization。
 
 #### `capability/invoke` 统一信封
 
@@ -154,21 +173,23 @@ V1 只实现下面五个 JSON-RPC 方法。先满足本地插件需要，不把 
 
 成功响应必须包含 `status: "ok"`、通过 `output_schema` 的 `output`、可选 `evidence[]` 和 metrics。失败响应必须包含稳定 `code`、人类可读 message、`retryable`、`partial_output` 与可选 evidence；插件不得自行重试有副作用的 operation。
 
-宿主负责 deadline、取消、审批后的首次执行和跨插件重试策略；插件只可在同一次 invocation 内重试明确幂等的内部瞬时错误。所有 invocation 都写入 Run，包括被拒绝、取消和校验失败的调用。
+宿主负责 deadline、取消、审批后的首次执行和跨插件重试策略；插件只可在同一次 invocation 内重试明确幂等的内部瞬时错误。所有 invocation 都写入 Run，包括被拒绝、取消和校验失败的调用。插件超时或崩溃也必须由宿主生成并提交真实的 `ToolFinalization`，将该 Invocation 收敛为 `error`、`cancelled` 或无法判定时的 `unknown`，不能只写进程日志或让 Invocation 停在 `running`。
 
-执行状态与验证状态分开记录：`execution_status = ok | error | denied | cancelled`，`verification_status = verified | unverified | failed`。插件返回 `ok` 只代表执行完成；宿主仍必须验证 output schema、postcondition 和 evidence。`unverified` 结果可以作为带警告的中间证据，但不能直接支撑最终确定性结论；`failed` 触发 fallback、换能力或明确拒答。
+执行状态与验证状态分开记录：插件调用的最终 `execution_status = ok | error | denied | cancelled | unknown`，运行中还可处于 `registered | running`；`verification_status = pending | verified | unverified | failed`。涉及副作用时另记 `effect_status`，不能用“结果是否已交给模型”推断动作是否发生。插件返回 `ok` 只代表执行完成；宿主仍必须验证 output schema、postcondition 和 evidence。`unverified` 结果可以作为带警告的中间证据，但不能直接支撑最终确定性结论；`failed` 触发 fallback、换能力或明确拒答。完整 finalization 语义见 [运行时契约](./agent-runtime.md)。
 
 #### Registry 到模型的能力投影
 
 每个 Run 开始时，宿主从 Registry 中筛出本轮可以让模型看到的能力：
 
-1. 先计算完整 eligible set；V1 的单 CLI principal 下，Channel 与 Session role 求交退化为固定本地身份，但仍写入 snapshot；
+1. 先计算完整 eligible set；V2 仍是单 CLI principal，远程 identity、Room 与 Channel 的权限求交到 V4 才启用；
 2. 按用户意图从 discovery metadata 检索候选，确定性排序并限制候选数与 token；
 3. `knowledge` 投影为宿主检索入口，`tool` 投影为带 JSON Schema 的模型工具；
-4. `skill` 常驻时只投影 name + description，选中后加载正文；资源文件按 Skill 引用继续展开；
-5. Extension Contribution 和 Agent 配置永不直接投影给模型；
-6. 同名能力以完整 `provider/id@version` 区分；默认实现由 Agent 配置决定，不允许按注册顺序抢占；
-7. Run 记录 eligible、candidate、disclosed、selected 与 rejected reason，便于评测工具选对率。
+4. V1 的内置 `repo.route` 为 `host_only`：可进入宿主 eligible set 和 invocation 记录，但不进入模型 disclosed/selected，也不计模型 Tool 步；V2 实现迁到 stdio 插件后仍保持该语义；
+5. `skill` 常驻时只投影 name + description，选中后加载正文；资源文件按 Skill 引用继续展开；
+6. `delegate` 只投影宿主持有的 `delegate.task` schema；允许的 child Agent profile 由当前 Agent 配置和 policy 求交，不把每个 Agent 都伪装成 Tool；
+7. Extension Contribution 和 Agent 配置永不直接投影给模型；
+8. 同名能力以完整 `provider/id@version` 区分；默认实现由 Agent 配置决定，不允许按注册顺序抢占；
+9. Run 记录 eligible、candidate、disclosed、selected 与 rejected reason，便于评测工具选对率。
 
 #### 与 MCP 的关系
 
@@ -176,7 +197,7 @@ Otto SPI 不等同于 MCP，`agentd` 也不是 MCP server。MCP 主要定义模�
 
 MCP server 可以包装成一种 `tool` 插件接入 Otto。只有 Capability Registry 中允许模型看到的部分，才会进一步变成模型工具或 Skill。
 
-进程退出就是 V1 的健康信号；不实现独立心跳。崩溃后本次调用失败并记录审计，不自动重启，下一次显式调用可重新拉起。V1 不实现协议级流式传输、复杂背压、远程 HTTP 插件、自动重试、热升级迁移或通用资源调度；这些能力只有出现真实场景后才进入后续版本。
+进程退出就是 V2 的健康信号；不实现独立心跳。崩溃后本次调用按上文完成 Invocation finalization 并记录审计，不自动重启，下一次显式调用可重新拉起。V2 不实现协议级流式传输、复杂背压、远程 HTTP 插件、自动重试、热升级迁移或通用资源调度；这些能力只有出现真实场景后才进入后续版本。
 
 `initialize` 请求固定包含宿主 SPI 版本范围、支持的 capability contract 版本、平台与 S0/S1/S2 探测结果、最大消息字节数和可用 feature flags；响应包含插件版本、manifest 哈希、要求的版本范围和 feature flags。版本无交集、哈希不匹配或安全等级不足时返回稳定错误码并终止进程。协商结果写入 `Run.capability_snapshot`，不能只存在内存中。
 
@@ -187,16 +208,22 @@ MCP server 可以包装成一种 `tool` 插件接入 Otto。只有 Capability Re
   "id": "troubleshooter",
   "version": "0.1.0",
   "model": { "provider": "cloud", "name": "..." },
-  "capabilities": ["repo.search", "repo.read", "repo.troubleshoot"],
+  "capabilities": ["repo.route", "repo.search", "repo.read", "repo.troubleshoot", "delegate.task"],
+  "delegation": {
+    "allowed_child_agents": ["repo-explorer@0.1.0", "evidence-reviewer@0.1.0"],
+    "max_depth": 1,
+    "max_concurrency": 1,
+    "workspace_mode": "shared_read_only"
+  },
   "context": { "memory": "session_only", "system": "..." },
   "policy_ref": "default",
   "budget": { "max_steps": 25, "max_tokens": 32000 }
 }
 ```
 
-Agent 是**可复用配置，不是 Capability、进程或状态所有者**；`capabilities` 与全局启用集求交得到有效能力集（见本文件「启用集与作用域」），`model` 交由统一模型网关选择 provider，`context` 决定该 Agent 的上下文与记忆策略。
+Agent 是**可复用配置，不是 Capability、进程或状态所有者**；`capabilities` 与全局启用集求交得到有效能力集（见本文件「启用集与作用域」），`model` 交由统一模型网关选择 provider，`context` 决定该 Agent 的上下文与记忆策略。`delegation` 只能收窄宿主上限；V2 固定 `max_depth=1`、`max_concurrency=1`、`workspace_mode=shared_read_only`，只支持同步 Delegate。
 
-Session 创建时固定 `agent_id@version`。Run 开始时计算并保存不可变的 `capability_snapshot`；运行中的 Registry、Agent 或 policy 变化不影响当前 Run。Session 恢复默认继续使用原版本，升级必须显式 `migrate` 并记录前后版本。
+Session 创建时固定 `agent_id@version`。V0 Run 保存最小运行上下文：Agent / 模型 / 提示版本、repo generation、Rule 策略与实际 invocation；V2 起计算并保存完整不可变 `capability_snapshot`（eligible/disclosed/selected、定义与 schema hash、provider 和有效策略）。运行中的 Registry、Agent 或 policy 变化不影响当前 Run。Session 恢复默认继续使用原版本，升级必须显式 `migrate` 并记录前后版本。
 
 ### 4. `message.schema.json` — 统一 Message
 
@@ -205,7 +232,7 @@ Session 创建时固定 `agent_id@version`。Run 开始时计算并保存不可�
   "id": "msg_...",
   "session_id": "sess_...",
   "identity": { "user_id": "...", "channel": "cli", "principal": "user" },
-  "trace_id": "tr_...",
+  "trace_id": null,
   "role": "user",
   "parts": [{ "type": "text", "content": "..." }],
   "created_at": "RFC3339",
@@ -213,29 +240,38 @@ Session 创建时固定 `agent_id@version`。Run 开始时计算并保存不可�
 }
 ```
 
-V0 的 `parts` 只实现 `text`；新增图片和文件时通过 schema 小版本增加对应 variant。`session_key` 由 `channel + chat_id` 派生；`identity` 贯穿 trace 与权限求交。
+V0 的 `parts` 只实现 `text`，`trace_id` 可为空并使用 `session_id + run_id` 串联；V1 起填充统一 trace。新增图片和文件时通过 schema 小版本增加对应 variant。V0–V3 的 `identity.channel` 固定为本地 CLI；远程 identity、由 `channel + chat_id` 派生的 `session_key` 及其权限求交在 V4 启用。
 
 ### 5. `run.schema.json` — Run / Turn / 治理字段
+
+下面展示跨版本的完整目标记录，不代表 V0 必须填写全部字段。各版本启用的字段以示例后的分期说明为准；未启用字段应省略或为 `null`，不能伪造默认值。
 
 ```json
 {
   "run_id": "run_...",
   "session_id": "sess_...",
+  "attempt": 1,
+  "status": "running",
+  "wait_reason": null,
+  "parent_run_id": null,
+  "root_run_id": "run_...",
+  "delegate_invocation_id": null,
   "agent": { "id": "troubleshooter", "version": "0.1.0" },
   "trace_id": "tr_...",
   "turn_index": 0,
   "budget": { "max_steps": 25, "max_tokens": 32000, "max_duration_ms": 120000, "max_escalations": 3 },
   "state_ref": "checkpoint:...",
   "capability_snapshot": {
-    "eligible": ["repo.search@0.1.0", "repo.read@0.1.0"],
+    "eligible": ["repo.route@0.1.0", "repo.search@0.1.0", "repo.read@0.1.0"],
     "disclosed": ["repo.search@0.1.0"],
     "selected": ["repo.search@0.1.0"],
     "rejected": [],
     "definitions_hash": "sha256:..."
   },
-  "memory_refs": ["public:mem_...@v2"],
+  "memory_refs": ["public:mem_...@rev2"],
   "invocations": ["inv_..."],
   "evidence_refs": ["evidence_..."],
+  "artifact_refs": ["artifact_..."],
   "replay": {
     "model": { "provider": "cloud", "name": "...", "params_hash": "..." },
     "prompt_version": "sha256:...",
@@ -254,13 +290,58 @@ V0 的 `parts` 只实现 `text`；新增图片和文件时通过 schema 小版�
 }
 ```
 
-V0 只保存 Agent/模型/提示版本、repo invocation 与 evidence；V1 补齐 `trace_id`、预算、能力候选/披露/选择快照、插件与协商哈希、策略版本；V2 加 `memory_refs`。本地模式只有一个 principal；远程身份隔离随 V3 远程入口进入。
+V0 必填 `status` 与 `attempt`，`wait_reason` 可为空或为 `model | capability`；同时保存 Agent/模型/提示版本、repo invocation、evidence 与 artifact refs，并提供可空的 `parent_run_id` / `delegate_invocation_id`。V0 所有 Run 的 `parent_run_id` 都为空，`root_run_id` 等于自身。V1 补齐 trace、预算以及内置 route / Claim 记录。V2 增加 `wait_reason=approval | delegate`、完整能力快照、插件与协商哈希、策略版本、checkpoint 和同步 Child Run；V3 加 `memory_refs` 与后台 Child Run；远程身份隔离到 V4 启用。
+
+`status`、`attempt`、`wait_reason`、admission / commit 和 ToolFinalization 的规范见 [运行时契约](./agent-runtime.md)。插件不能直接修改这些字段。
+
+### Delegate operation contract
+
+`delegate.task` 是 `provider: host:delegate` 的内置 Capability，不增加 plugin host RPC。TaskSpec 与 ResultEnvelope 是该 Capability 在 `capability.schema.json` 中引用的 operation input/output schema，不是第六份顶层 SPI schema。它们使用以下稳定语义：
+
+```json
+{
+  "task_spec": {
+    "task_id": "task_...",
+    "goal": "Locate the current owner of conversation recovery.",
+    "acceptance_criteria": ["name the owner", "return verifiable evidence"],
+    "child_agent": "repo-explorer@0.1.0",
+    "evidence_refs": ["evidence_..."],
+    "capability_allowlist": ["repo.search@0.1.0", "repo.read@0.1.0"],
+    "workspace_access": "shared_read_only",
+    "workspace_ref": "repo:genie@repo-index:42",
+    "budget": { "max_steps": 8, "max_tokens": 8000, "max_duration_ms": 60000 },
+    "deadline": "RFC3339",
+    "cancel_with_parent": true
+  }
+}
+```
+
+```json
+{
+  "result_envelope": {
+    "task_id": "task_...",
+    "child_run_id": "run_child_...",
+    "status": "completed",
+    "summary": "...",
+    "claims": [{ "text": "...", "evidence_refs": ["evidence_..."] }],
+    "artifact_refs": [],
+    "change_ref": null,
+    "verification": [{ "name": "evidence", "status": "passed" }],
+    "unresolved": [],
+    "metrics": { "steps": 4, "tokens": 3200 }
+  }
+}
+```
+
+`ResultEnvelope.status` 只允许 `completed | failed | cancelled`。V2 的同步 Delegate 只接受 `workspace_access=shared_read_only`，`change_ref` 必须为空；后台 Delegate 与 worktree 隔离到 V3 才启用。`capability_allowlist` 的每一项都必须是 `id@version`。宿主按 [运行时契约](./agent-runtime.md) 创建独立 Child Session / Run，并把 Child Run 的有效能力限制为父 snapshot、child Agent、TaskSpec allowlist 与 policy 的交集；`TaskSpec.evidence_refs` 必须是父 Run 当前有效证据的子集。父 Run 只保存 ResultEnvelope 和引用，不复制 Child Session 全部消息。
+
+父 Run 在同步等待前及每次 Invocation finalization 后写 checkpoint；Child 完成后只通过带 `(parent_run_id, parent_attempt, delegate_invocation_id)` 的 `FinalizeDelegate` 交给父 writer。父 Run 已取消、checkpoint / attempt 变化或 invocation 不再拥有结果时，迟到 envelope 不写 ResultEnvelope 状态，而是追加 `discarded_callback(reason=stale_owner)` 审计。父级只接受 Child ResultEnvelope 中属于该 Child Run、且通过 scope 校验的 evidence / artifact refs。
 
 ### CLI 状态栏
 
 状态栏就是 CLI 底部的一行只读信息。它直接读取 Run 已有的 budget、metrics、capability snapshot、memory refs 和安全等级，不单独建表，也不保存第二份状态。
 
-V0 最小状态行只显示当前模型、Session、`steps` 与 token 用量；V1 增加有效能力集、安全等级和在跑插件；V2 再显示审批模式。状态增量走本地 SSE，按整秒边界节流刷新，避免每次消息更新都重渲染同一文案。
+V0 最小状态行只显示当前模型、Session、`steps` 与 token 用量；V2 增加有效能力集、安全等级、在跑插件和审批模式。状态增量走本地 SSE，按整秒边界节流刷新，避免每次消息更新都重渲染同一文案。
 
 **V0 不做**：自定义 `statusLine` 外部脚本命令、ANSI 主题定制、仪表盘和客户端状态栏。
 
@@ -282,11 +363,11 @@ RAG Source 是外部只读资料；公共记忆是用户或 Agent 在系统里�
 |---|---|
 | 溯源 | 每条带 `source` / `author`(identity) / 时间 / `scope` / 版本，append-only 审计；不静默覆盖，冲突按版本与来源回溯 |
 | 求交 | 读取按 `identity` / `scope` / 启用集过滤，不是所有 Agent 都能读全部；与两级启用集同一套求交规则 |
-| 校验 | V2 先只允许用户手工创建，或 Agent 提议后由用户明确批准；verifier 在真实数据证明需要后再引入 |
+| 校验 | V3 先只允许用户手工创建，或 Agent 提议后由用户明确批准；verifier 在真实数据证明需要后再引入 |
 | 可回放 | `Run.memory_refs` 记录该次注入了哪些公共/私有记忆条目，写入 checkpoint，保证回放结论一致（呼应 `operation_note` / `capability_snapshot`） |
 | 可治理 | 可编辑、可回退、可查历史；记忆错了能定位到具体条目改，而不是整库清空 |
 
-V2 先实现下面五个动作：
+V3 先实现下面五个动作：
 
 1. `propose`：用户手工创建，或 Agent 只能提出候选，不得自动写成事实；
 2. `approve`：用户明确批准后才进入可检索状态；审批自动模式开启且命中 `auto_scope` 时由宿主自动批准并记审计；
@@ -294,9 +375,9 @@ V2 先实现下面五个动作：
 4. `supersede`：修改产生新版本，不覆盖旧值；
 5. `revoke`：撤回后不再注入，但保留审计记录。
 
-V2 scope 只做 `project` 与 `global`，每条必须包含 `source`、`author`、`created_at`、`version`、`status` 和可选 `expires_at`。自动提炼、Agent 私有长期记忆、冲突合并、遗忘评分、verifier 和批量治理按真实数据逐项后置。
+V3 scope 只做 `project` 与 `global`，每条必须包含 `source`、`author`、`created_at`、`version`、`status` 和可选 `expires_at`。自动提炼、Agent 私有长期记忆、冲突合并、遗忘评分、verifier 和批量治理按真实数据逐项后置。
 
-OpenHarness 的 memory 模块可以参考：它区分 private、project、team 三种范围，记录来源、版本、过期时间和替代关系，也检查密钥与路径逃逸。Otto 借鉴这些字段和治理规则，但使用 SQLite，不直接复用其 Markdown 存储。Goose 的结构化摘要和渐进丢弃工具响应也值得参考；它的 `remember/retrieve/remove` 接口没有 scope、版本和审批，因此不能直接作为 Otto 的公共记忆方案。
+OpenHarness 的 memory 模块可以参考：它区分 private、project、team 三种范围，记录来源、版本、过期时间和替代关系，也检查密钥与路径逃逸。其 `supersedes` 主要是 metadata，Otto 必须自行实现查询过滤、撤回与冲突语义，不能假定上游已经强制替代。Otto 使用 SQLite，不直接复用其 Markdown 存储。Goose 的结构化摘要与 OpenHarness 的 microcompact 值得参考；Goose 的 `remember/retrieve/remove` 接口没有 scope、版本和审批，因此不能直接作为 Otto 的公共记忆方案。
 
 ### 能力资格与作用域
 
@@ -305,10 +386,10 @@ OpenHarness 的 memory 模块可以参考：它区分 private、project、team �
 | **全局启用集** | 用户 / 部署配置 | 哪些 Capability provider 被允许使用 |
 | **Agent 启用集** | Agent 配置 | 该 Agent 能使用哪些 Capability |
 
-一项能力只有同时满足全局设置、Agent 配置、provider 权限、Channel 范围、Session 角色和安全策略，才能被调用。任何一层都只能减少权限，不能增加权限。Run 还会记录候选、已展示、已选择和被排除的能力。完整规则从 V1 实现；V0 只有固定 Agent、内置 repo Knowledge 和本地 CLI 用户。
+一项能力只有同时满足全局设置、Agent 配置、provider 权限和安全策略，才能被调用；V4 远程入口再加入 Channel、Room identity 与 Session role 求交。任何一层都只能减少权限，不能增加权限。Run 还会记录候选、已展示、已选择和被排除的能力。外部能力的完整规则从 V2 实现；V0/V1 只有内置能力和本地 CLI 用户。
 
 - 启用/停用是 Registry 的状态变更，daemon 不重启；已开始的 Run 使用冻结 snapshot；
-- Inspector 在任何 invocation 前检查能力是否 eligible、参数是否符合 contract，未启用即拒绝；
+- V2 Inspector 在任何外部 capability invocation 前检查能力是否 eligible、参数是否符合 contract，未启用即拒绝；V1 内置 route / Claim 走宿主既有校验链；
 - 群聊场景中各 Agent 的有效能力集独立计算，用户分派任务也不能越权调用某 Agent 未启用的 Capability；
 - 默认收窄：新建 Agent 不自动继承全部 Capability，显式声明才启用。
 
@@ -318,10 +399,10 @@ OpenHarness 的 memory 模块可以参考：它区分 private、project、team �
 
 | 层 | 内容 | 归属 |
 |---|---|---|
-| L0 | 手动装插件（一块板 + `plugin.yaml` + 契约测试） | **V1 目标**（插件与安全验收） |
-| L1 | 按模板生成插件骨架，跑契约测试后人工审批 | 后置 |
+| L0 | 手动装插件（一块板 + `plugin.yaml` + 契约测试） | **V2 目标**（插件与安全验收） |
+| L1 | 按模板生成不可执行的插件骨架，跑契约测试后人工审批与显式提升 | 后置 |
 | L2 | 从失败/成功轨迹沉淀 `SKILL.md` / recipe 声明式能力 | 后置 |
 | L3 | 自动生成并编译 Go 插件（需构建隔离区，单独评审） | 后置 |
 | L4 | 自改内核 | **明确排除** |
 
-V1 只提供人工安装插件的注册、调用、停止、回滚与权限审批，L1–L3 均不实现。
+V2 只提供人工安装插件的注册、调用、停止、回滚与权限审批，L1–L3 均不实现。

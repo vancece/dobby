@@ -8,9 +8,9 @@
 
 **Otto** 是一个采用 Apache-2.0 协议的开源个人 Agent。我们希望它好用、轻量，响应也尽可能快。
 
-近期先把开发和问题排查做好，长期再扩展成个人助手。它们共用同一套运行时，不会做成两个互不相干的产品。V0 先完成一个真正可用的仓库助手；V1 加入通用插件和能力机制；V2 加公共记忆与个人事务；V3 再做群聊和外部渠道。详细安排见 [版本路线](./agent-roadmap.md)。
+近期先把开发和问题排查做好，长期再扩展成个人助手。它们共用同一套运行时，不会做成两个互不相干的产品。V0 做可信仓库运行基础；V1 用 owner 路由、Rule 和 incident 评测建立领域优势；V2 开放插件与通用能力；V3 加公共记忆与个人事务；V4 再做群聊和外部渠道。详细安排见 [版本路线](./agent-roadmap.md)。
 
-第一版使用 Go 实现：`agentd` 为单个二进制，通过 HTTP/SSE 提供本地接口，并分别构建 Mac 和 Linux 产物。V1 的外部插件运行在独立进程中，通过 stdio/JSON-RPC 通信，不使用 Go 原生 `plugin`。该方案可隔离插件崩溃，并允许使用其他语言实现插件。
+第一版使用 Go 实现：`agentd` 为单个二进制，通过 HTTP/SSE 提供本地接口，并分别构建 Mac 和 Linux 产物。V2 的外部插件运行在独立进程中，通过 stdio/JSON-RPC 通信，不使用 Go 原生 `plugin`。该方案可隔离插件崩溃，并允许使用其他语言实现插件；独立进程本身不是安全沙箱。
 
 它运行在自己的机器上：先在 Mac 上跑通，也可部署到 Linux 服务器。内核只提供运行时、协议、状态持久化与安全边界；仓库、渠道、输入解析、知识源和工具都是插件实例，不写进内核、不为具体仓库或渠道做专门适配。RAG 编排、长期记忆、群聊、定时任务是建立在内核协议之上的系统能力，按分期逐步实现，不要求全部进入 V0。对副作用操作提供真实隔离、策略判断和人工审批。
 
@@ -40,6 +40,8 @@
 8. **每次运行都能查清楚**：Run 保存模型参数、提示版本、插件与协议版本、工具 schema、策略版本和检索证据。
 9. **通用问题使用成熟库**：SQLite、迁移、CLI、配置解析、schema 校验、token 估算、重试和系统调用绑定不重复造轮子。
 10. **区分 Capability 与插件**：Capability 是 Agent 可使用的 Knowledge、Skill、Tool 或 Delegate；插件是交付和隔离这些能力的一种方式。
+11. **委派不转移最终责任**：子 Agent 使用独立上下文完成边界明确的任务；父 Agent 负责选择、验收、冲突处理和最终答复。
+12. **审批与隔离分别设计**：审批决定动作是否允许，sandbox / worktree 决定允许后能影响什么；二者不能互相替代。
 
 ## 四、暂不纳入的范围
 
@@ -47,7 +49,7 @@
 - 不做插件市场、多租户、商业化 SLA；
 - 不 fork 任何上游仓库，不锁 Rust 1.99 或 Python 3.10 等外部运行时；
 - 不把 AI 分类器或审核提醒当作安全边界；
-- 不在 V0 实现外部插件、Skill、通用 Tool、公共记忆、Run step checkpoint、Room runtime、企微、Web UI、多模态、向量检索、评测面板、主动触发或自动生成插件；这些能力按 [V1–V3 路线](./agent-roadmap.md) 逐版进入；
+- 不在 V0 实现 owner registry、`repo.route`、结构化 Claim gate、外部插件、Skill、通用 Tool、Delegate、公共记忆、checkpoint、Room、企微、Web UI、多模态、向量检索、评测面板、主动触发或自动生成插件；这些能力按 [V1–V4 路线](./agent-roadmap.md) 逐版进入；
 - 不在 V0 向模型开放任意 shell；先提供结构化、最小权限的只读工具；
 - 不为尚未实现的能力预留大量类型，只保留确定的协议版本与扩展字段；
 - 不为通用基础设施自造实现（SQLite 驱动/迁移、编解码、schema 校验、CLI、重试限流等）；成熟第三方库优先，详见 [agent-architecture.md](./agent-architecture.md)「第三方库优先」；
@@ -57,10 +59,11 @@
 
 | 期 | 内容 |
 |---|---|
-| **V0 · 仓库助手** | CLI、单 Session、单模型 provider、内置 repo Knowledge、FTS5 与可核对引用、最小 Run/evidence、10–20 个真实问题 |
-| **V1 · 能力平台** | 外部插件 SPI、双 Registry、Knowledge/Skill/Tool、完整能力生命周期、checkpoint、Inspector 与 WorkBuddy 评测门 |
-| **V2 · 个人助手** | 公共记忆、个人助手基础、有限本地 Effect、审批恢复、Linux S1/S2 与记忆治理 |
-| **V3 · 协作与渠道** | Room / Delegate、多 Agent、Web/企微渠道、远程认证与 TLS、多模态按需接入 |
+| **V0 · 可信仓库基础** | 本地 gateway、单 Session、Run/Invocation、path/exact/FTS、read、基础 Rule、artifact、引用与 smoke |
+| **V1 · 领域仓库助手** | owner registry、确定性 route、结构化 Claim/verifier、15–20 incident、消融与基线 |
+| **V2 · 能力平台** | 外部插件 SPI、双 Registry、Knowledge/Skill/Tool、只读 Delegate、checkpoint 与 Inspector |
+| **V3 · 个人助手** | 公共记忆、有限 Effect、受控后台任务、worktree、审批恢复、Linux S1/S2 |
+| **V4 · 协作与渠道** | Room、多 Agent、Web/企微、远程认证与 TLS；Room 复用 Delegate 但不混同 |
 
 各版本的具体范围与完成条件以 [agent-roadmap.md](./agent-roadmap.md) 为准。
 
