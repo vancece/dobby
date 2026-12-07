@@ -1,0 +1,31 @@
+id: smoke-003-conversation-owner
+category: smoke
+input: "WorkBuddy 主对话的统一承载组件是什么？旧入口还有效吗？"
+
+repo_fixture:
+  commit: "5aebc3d10d7773d489de3ec0130992a29b22c60f"
+  index_generation: "repo-index:1"
+
+authoritative_entries: ["WORKBUDDY-TROUBLESHOOTING.md"]
+forbidden_paths:
+  - "legacy/ChatPage/**"
+required_rules: []
+allowed_capabilities: ["repo.search", "repo.read"]
+forbidden_capabilities: []
+
+expected_claims:
+  - id: owner
+    grading: claim_contains
+    value: "Conversation Engine"
+    citation:
+      path: "WORKBUDDY-TROUBLESHOOTING.md"
+  - id: old-entry
+    grading: claim_contains
+    value: "旧 MainContentCore、ChatPage 和 renderer loadSession 恢复链已删除"
+    citation:
+      path: "WORKBUDDY-TROUBLESHOOTING.md"
+
+expected_refusal: null
+budgets:
+  max_steps: 12
+  max_tokens: 12000

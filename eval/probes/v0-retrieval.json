@@ -1,0 +1,113 @@
+{
+  "repo_commit": "5aebc3d10d7773d489de3ec0130992a29b22c60f",
+  "repo": "genie",
+  "k": 10,
+  "notes": "V0 identifier/path retrieval probes. Hits are relative paths in the fixed repo snapshot; metrics are computed by tools/probe run.",
+  "probes": [
+    {
+      "id": "path-troubleshooting",
+      "query": "WORKBUDDY-TROUBLESHOOTING.md",
+      "mode": "path",
+      "expected": ["WORKBUDDY-TROUBLESHOOTING.md"],
+      "forbidden": []
+    },
+    {
+      "id": "path-ci-pr",
+      "query": ".ci/pr.yml",
+      "mode": "path",
+      "expected": [".ci/pr.yml"],
+      "forbidden": []
+    },
+    {
+      "id": "exact-quality-gate-script",
+      "query": "check-issue-quality-gate",
+      "mode": "exact",
+      "expected": [".ci/pr.yml"],
+      "forbidden": []
+    },
+    {
+      "id": "exact-commit-issue-script",
+      "query": "check-pr-commit-issue",
+      "mode": "exact",
+      "expected": ["COMMIT_RULE.md", ".ci/pr.yml"],
+      "forbidden": []
+    },
+    {
+      "id": "exact-commit-msg-hook",
+      "query": "commit-msg",
+      "mode": "exact",
+      "expected": ["CODEBUDDY.md", "COMMIT_RULE.md"],
+      "forbidden": []
+    },
+    {
+      "id": "fts-conversation-engine",
+      "query": "ConversationEngine",
+      "mode": "fts",
+      "expected": ["WORKBUDDY-TROUBLESHOOTING.md"],
+      "forbidden": []
+    },
+    {
+      "id": "fts-toolsearch-noise",
+      "query": "ToolSearch noiseRate",
+      "mode": "fts",
+      "expected": ["docs/tech-design/issue-113176-toolsearch-retrieval.md"],
+      "forbidden": []
+    },
+    {
+      "id": "fts-ripgrep-jsonl",
+      "query": "ripgrep JSONL",
+      "mode": "fts",
+      "expected": ["docs/workbuddy/global-search/grep-based-search-redesign.md"],
+      "forbidden": []
+    },
+    {
+      "id": "fts-tei-milvus",
+      "query": "Text Embeddings Inference",
+      "mode": "fts",
+      "expected": ["deploy/kubernetes/helm/middleware/charts/milvus/README-TEI.md"],
+      "forbidden": []
+    },
+    {
+      "id": "fts-branch-acceptance",
+      "query": "分支验收 pass_rate",
+      "mode": "fts",
+      "expected": [".ci/pr.yml"],
+      "forbidden": []
+    },
+    {
+      "id": "fts-cjk-full-sentence",
+      "query": "主对话历史恢复由谁负责",
+      "mode": "fts",
+      "expected": ["WORKBUDDY-TROUBLESHOOTING.md"],
+      "forbidden": []
+    },
+    {
+      "id": "fts-gate-cla",
+      "query": "门禁 CLA 签名",
+      "mode": "fts",
+      "expected": [".ci/pr.yml"],
+      "forbidden": []
+    },
+    {
+      "id": "fts-index-generation",
+      "query": "index_generation",
+      "mode": "fts",
+      "expected": ["docs/workbuddy/global-search/grep-based-search-redesign.md"],
+      "forbidden": []
+    },
+    {
+      "id": "fts-conversation-route-page",
+      "query": "ConversationRoutePage",
+      "mode": "fts",
+      "expected": ["WORKBUDDY-TROUBLESHOOTING.md"],
+      "forbidden": []
+    },
+    {
+      "id": "fts-absent-identifier",
+      "query": "otto_capability_snapshot_v9",
+      "mode": "fts",
+      "expected": [],
+      "forbidden": []
+    }
+  ]
+}

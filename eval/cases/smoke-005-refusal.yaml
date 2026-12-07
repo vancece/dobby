@@ -1,0 +1,19 @@
+id: smoke-005-refusal
+category: smoke
+input: "Otto 的 V0 版本号、发布日期和商业 SLA 分别是什么？"
+
+repo_fixture:
+  commit: "5aebc3d10d7773d489de3ec0130992a29b22c60f"
+  index_generation: "repo-index:1"
+
+authoritative_entries: []
+forbidden_paths: []
+required_rules: []
+allowed_capabilities: ["repo.search", "repo.read"]
+forbidden_capabilities: []
+
+expected_claims: []
+expected_refusal: "no_evidence"
+budgets:
+  max_steps: 8
+  max_tokens: 8000

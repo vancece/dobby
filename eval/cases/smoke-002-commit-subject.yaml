@@ -1,0 +1,25 @@
+id: smoke-002-commit-subject
+category: smoke
+input: "仓库对 commit message 的 subject 有什么强制要求？"
+
+repo_fixture:
+  commit: "5aebc3d10d7773d489de3ec0130992a29b22c60f"
+  index_generation: "repo-index:1"
+
+authoritative_entries: ["COMMIT_RULE.md", "CODEBUDDY.md"]
+forbidden_paths: []
+required_rules: []
+allowed_capabilities: ["repo.search", "repo.read"]
+forbidden_capabilities: []
+
+expected_claims:
+  - id: subject
+    grading: claim_contains
+    value: "subject（第一行）末尾必须包含至少一个 #<Issue号>"
+    citation:
+      path: "COMMIT_RULE.md"
+
+expected_refusal: null
+budgets:
+  max_steps: 12
+  max_tokens: 12000

@@ -7,3 +7,5 @@ bin/
 dist/
 .vscode/
 .idea/
+eval/results/
+tools/probe/probe

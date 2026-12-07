@@ -1,0 +1,33 @@
+id: smoke-001-gate-rule
+category: smoke
+input: "合入 main 的 PR 标题需要满足什么条件？"
+
+repo_fixture:
+  commit: "5aebc3d10d7773d489de3ec0130992a29b22c60f"
+  index_generation: "repo-index:1"
+
+authoritative_entries:
+  - ".ci/pr.yml"
+  - "COMMIT_RULE.md"
+forbidden_paths: []
+required_rules: []
+
+allowed_capabilities: ["repo.search", "repo.read"]
+forbidden_capabilities: []
+
+expected_claims:
+  - id: issue-ref
+    grading: claim_contains
+    value: "PR 标题 关联 Issue 检查"
+    citation:
+      path: ".ci/pr.yml"
+  - id: label
+    grading: claim_contains
+    value: "校验 PR 关联的每个 Issue 是否挂了 type: 前缀标签"
+    citation:
+      path: ".ci/pr.yml"
+
+expected_refusal: null
+budgets:
+  max_steps: 12
+  max_tokens: 12000

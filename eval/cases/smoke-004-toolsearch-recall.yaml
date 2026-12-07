@@ -1,0 +1,30 @@
+id: smoke-004-toolsearch-recall
+category: smoke
+input: "ToolSearch 召回噪音大的实测根因是什么，改了哪三项？"
+
+repo_fixture:
+  commit: "5aebc3d10d7773d489de3ec0130992a29b22c60f"
+  index_generation: "repo-index:1"
+
+authoritative_entries: ["docs/tech-design/issue-113176-toolsearch-retrieval.md"]
+forbidden_paths: []
+required_rules: []
+allowed_capabilities: ["repo.search", "repo.read"]
+forbidden_capabilities: []
+
+expected_claims:
+  - id: root-cause
+    grading: claim_contains
+    value: "无相关性下限与排序质量，而非不拆词"
+    citation:
+      path: "docs/tech-design/issue-113176-toolsearch-retrieval.md"
+  - id: metrics
+    grading: claim_contains
+    value: "Recall@3 0.70 → 1.00、MRR 0.689 → 0.929、noiseRate 1.00 → 0"
+    citation:
+      path: "docs/tech-design/issue-113176-toolsearch-retrieval.md"
+
+expected_refusal: null
+budgets:
+  max_steps: 12
+  max_tokens: 12000
