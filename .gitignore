@@ -11,3 +11,4 @@ eval/results/
 tools/probe/probe
 web/node_modules/
 web/dist/
+*.tsbuildinfo
