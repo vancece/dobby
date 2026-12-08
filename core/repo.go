@@ -13,35 +13,68 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 	"unicode"
 
 	_ "modernc.org/sqlite"
 )
 
-// SearchRequest matches docs/agent-repo.md §2.
+// Readiness mirrors docs/agent-retrieval.md §2.
+type Readiness string
+
+const (
+	ReadinessLoading  Readiness = "loading"
+	ReadinessDegraded Readiness = "ready_degraded"
+	ReadinessIndexed  Readiness = "ready_indexed"
+	ReadinessDraining Readiness = "draining"
+	ReadinessFailed   Readiness = "failed"
+)
+
 type SearchRequest struct {
 	Query         string   `json:"query"`
 	Modes         []string `json:"modes"`
 	PathPrefix    string   `json:"path_prefix,omitempty"`
 	MaxHits       int      `json:"max_hits,omitempty"`
 	Generation    string   `json:"index_generation,omitempty"`
-	MinScoreRatio float64  `json:"min_score_ratio,omitempty"` // relative relevance floor
+	MinScoreRatio float64  `json:"min_score_ratio,omitempty"`
+	Deadline      int      `json:"deadline_ms,omitempty"`
 }
 
 type Hit struct {
-	SourceURI  string  `json:"source_uri"`
-	Path       string  `json:"path"`
-	LineStart  int     `json:"line_start"`
-	LineEnd    int     `json:"line_end"`
-	IndexedHash string `json:"indexed_hash"`
-	MatchKind  string  `json:"match_kind"`
-	Score      float64 `json:"score"`
-	Excerpt    string  `json:"excerpt"`
+	SourceURI   string  `json:"source_uri"`
+	Path        string  `json:"path"`
+	LineStart   int     `json:"line_start"`
+	LineEnd     int     `json:"line_end"`
+	IndexedHash string  `json:"indexed_hash"`
+	MatchKind   string  `json:"match_kind"`
+	Score       float64 `json:"score"`
+	Excerpt     string  `json:"excerpt"`
+}
+
+// ModeResult reports coverage per requested mode so a partial index can never
+// be presented as "no matches". See docs/agent-retrieval.md §4.
+type ModeResult struct {
+	Mode           string   `json:"mode"`
+	Backend        string   `json:"backend"`
+	Coverage       string   `json:"coverage"`
+	CoverageReason *string  `json:"coverage_reason"`
+	UncoveredScope []string `json:"uncovered_scope"`
+	Generation     *string  `json:"generation"`
+	Stale          bool     `json:"stale"`
+	ScannedFiles   int      `json:"scanned_files"`
+	CandidateFiles int      `json:"candidate_files"`
+	LimitHit       bool     `json:"limit_hit"`
+	DeadlineHit    bool     `json:"deadline_hit"`
+	Hits           []Hit    `json:"hits"`
 }
 
 type SearchResponse struct {
-	Generation string `json:"generation"`
-	Hits       []Hit  `json:"hits"`
+	Generation      string       `json:"generation"`
+	Hits            []Hit        `json:"hits"`
+	RequestedModes  []string     `json:"requested_modes"`
+	OverallCoverage string       `json:"overall_coverage"`
+	ResultsByMode   []ModeResult `json:"results_by_mode"`
 }
 
 type ReadRequest struct {
@@ -60,12 +93,16 @@ type ReadResponse struct {
 	IndexStale bool   `json:"index_stale"`
 }
 
-// RepoProvider is the V0 in-process knowledge provider. It owns its index.db.
+// RepoProvider owns its index store and the live fallback scan.
 type RepoProvider struct {
 	Root       string
 	Name       string
 	db         *sql.DB
+	mu         sync.RWMutex
+	readiness  Readiness
 	generation string
+	lastError  string
+	buildOnce  sync.Once
 }
 
 var defaultDeny = []string{
@@ -85,19 +122,26 @@ var sensitivePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}\b`),
 }
 
-const maxFileBytes = 512 * 1024
+const (
+	maxFileBytes      = 512 * 1024
+	defaultScanFiles  = 2000
+	defaultDeadlineMs = 400
+)
 
-// OpenRepo opens or creates the provider-owned index store.
+// OpenRepo validates root and policy, then immediately enters ready_degraded.
+// Building the FTS index is never a prerequisite for the first answer.
 func OpenRepo(root, name, indexPath string) (*RepoProvider, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
 	}
+	info, err := os.Stat(abs)
+	if err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("repo root is not a directory: %s", abs)
+	}
 	if err := os.MkdirAll(filepath.Dir(indexPath), 0o700); err != nil {
 		return nil, err
 	}
-	// Best effort: shared temp dirs may not allow chmod; data/ in a real
-	// deployment is created by us and stays 0700.
 	_ = os.Chmod(filepath.Dir(indexPath), 0o700)
 	db, err := sql.Open("sqlite", indexPath)
 	if err != nil {
@@ -107,21 +151,24 @@ func OpenRepo(root, name, indexPath string) (*RepoProvider, error) {
 		db.Close()
 		return nil, err
 	}
-	r := &RepoProvider{Root: abs, Name: name, db: db}
+	r := &RepoProvider{Root: abs, Name: name, db: db, readiness: ReadinessDegraded}
 	var g string
-	if err := db.QueryRow(`SELECT value FROM meta WHERE key='generation'`).Scan(&g); err == nil {
+	if err := db.QueryRow(`SELECT value FROM meta WHERE key='generation'`).Scan(&g); err == nil && g != "" {
 		r.generation = g
+		var n int
+		if err := db.QueryRow(`SELECT count(*) FROM fts_content`).Scan(&n); err == nil && n > 0 {
+			r.readiness = ReadinessIndexed
+		}
 	}
 	return r, nil
 }
 
 func migrateRepo(db *sql.DB) error {
-	stmts := []string{
+	for _, s := range []string{
 		`CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)`,
 		`CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, content_hash TEXT, byte_size INTEGER, generation TEXT, source_class TEXT)`,
 		`CREATE VIRTUAL TABLE IF NOT EXISTS fts_content USING fts5(path, raw_text, normalized_identifiers, tokenize='unicode61')`,
-	}
-	for _, s := range stmts {
+	} {
 		if _, err := db.Exec(s); err != nil {
 			return err
 		}
@@ -130,14 +177,45 @@ func migrateRepo(db *sql.DB) error {
 }
 
 func (r *RepoProvider) Close() error { return r.db.Close() }
-func (r *RepoProvider) Generation() string { return r.generation }
+func (r *RepoProvider) Readiness() Readiness {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.readiness
+}
+func (r *RepoProvider) Generation() string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.generation
+}
+func (r *RepoProvider) LastBuildError() string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.lastError
+}
 
-// Index scans the repo with content-hash incremental updates and commits a new generation.
+// IndexAsync starts a background FTS build. It never blocks Search or Read.
+func (r *RepoProvider) IndexAsync() {
+	r.buildOnce.Do(func() {
+		go func() {
+			if err := r.Index(context.Background()); err != nil {
+				r.mu.Lock()
+				r.lastError = err.Error()
+				// A failed build must not mark an already validated root as failed.
+				r.mu.Unlock()
+			}
+		}()
+	})
+}
+
+// Index performs an incremental content-hash build and commits a new generation.
 func (r *RepoProvider) Index(ctx context.Context) error {
+	r.mu.RLock()
+	cur := r.generation
+	r.mu.RUnlock()
 	next := "repo-index:1"
-	if r.generation != "" {
+	if cur != "" {
 		var n int
-		fmt.Sscanf(r.generation, "repo-index:%d", &n)
+		fmt.Sscanf(cur, "repo-index:%d", &n)
 		next = fmt.Sprintf("repo-index:%d", n+1)
 	}
 	existing := map[string]string{}
@@ -151,13 +229,15 @@ func (r *RepoProvider) Index(ctx context.Context) error {
 		rows.Close()
 	}
 	seen := map[string]bool{}
-	count := 0
 	tx, err := r.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	err = filepath.Walk(r.Root, func(p string, info os.FileInfo, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil || info == nil || info.IsDir() || info.Size() > maxFileBytes || info.Size() == 0 {
 			return nil
 		}
@@ -175,11 +255,7 @@ func (r *RepoProvider) Index(ctx context.Context) error {
 		if existing[rel] == hash {
 			return nil
 		}
-		if err := upsertFileTx(tx, rel, hash, len(b), next, string(b)); err != nil {
-			return err
-		}
-		count++
-		return nil
+		return upsertFileTx(tx, rel, hash, len(b), next, string(b))
 	})
 	if err != nil {
 		return err
@@ -200,7 +276,11 @@ func (r *RepoProvider) Index(ctx context.Context) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	r.mu.Lock()
 	r.generation = next
+	r.readiness = ReadinessIndexed
+	r.lastError = ""
+	r.mu.Unlock()
 	return nil
 }
 
@@ -212,12 +292,10 @@ func upsertFileTx(tx *sql.Tx, rel, hash string, size int, gen, content string) e
 		rel, content, normalizeIdentifiers(content)); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO files(path,content_hash,byte_size,generation,source_class) VALUES(?,?,?,?,?)
+	_, err := tx.Exec(`INSERT INTO files(path,content_hash,byte_size,generation,source_class) VALUES(?,?,?,?,?)
 		ON CONFLICT(path) DO UPDATE SET content_hash=excluded.content_hash, byte_size=excluded.byte_size, generation=excluded.generation`,
-		rel, hash, size, gen, classify(rel)); err != nil {
-		return err
-	}
-	return nil
+		rel, hash, size, gen, classify(rel))
+	return err
 }
 
 func denied(rel string) bool {
@@ -227,10 +305,7 @@ func denied(rel string) bool {
 		}
 	}
 	base := filepath.Base(rel)
-	if strings.HasPrefix(base, ".env") || strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key") {
-		return true
-	}
-	return false
+	return strings.HasPrefix(base, ".env") || strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key")
 }
 
 func blockedSensitive(s string) bool {
@@ -253,9 +328,23 @@ func classify(rel string) string {
 	return "source"
 }
 
+// priority mirrors the "index by value" order in agent-retrieval.md §5.
+func priority(rel string) int {
+	base := strings.ToLower(filepath.Base(rel))
+	switch {
+	case base == "codebuddy.md" || base == "agents.md" || strings.Contains(rel, ".codebuddy/rules/"):
+		return 0
+	case strings.HasPrefix(base, "readme") || base == "architecture.md" || strings.Contains(base, "troubleshoot"):
+		return 1
+	case strings.HasPrefix(rel, "docs/"):
+		return 2
+	default:
+		return 3
+	}
+}
+
 var identSep = regexp.MustCompile(`[^A-Za-z0-9]+`)
 
-// normalizeIdentifiers lowercases, splits camelCase boundaries and normalizes separators.
 func normalizeIdentifiers(s string) string {
 	var out []string
 	for _, tok := range identSep.Split(s, -1) {
@@ -281,13 +370,13 @@ func splitCamel(s string) []string {
 			start = i
 		}
 	}
-	parts = append(parts, string(runes[start:]))
-	return parts
+	return append(parts, string(runes[start:]))
 }
 
 var modeRank = map[string]int{"exact": 0, "path": 1, "fts": 2}
 
-// Search implements path, exact and fts modes with a stable merge priority.
+func reason(s string) *string { return &s }
+
 func (r *RepoProvider) Search(ctx context.Context, req SearchRequest) (SearchResponse, error) {
 	if strings.TrimSpace(req.Query) == "" {
 		return SearchResponse{}, errors.New("empty query")
@@ -315,158 +404,111 @@ func (r *RepoProvider) Search(ctx context.Context, req SearchRequest) (SearchRes
 	if req.MinScoreRatio <= 0 {
 		req.MinScoreRatio = 0.25
 	}
-	gen := r.generation
+	if req.Deadline <= 0 {
+		req.Deadline = defaultDeadlineMs
+	}
+	r.mu.RLock()
+	gen, readiness := r.generation, r.readiness
+	r.mu.RUnlock()
 	if req.Generation != "" && req.Generation != gen {
 		return SearchResponse{}, fmt.Errorf("generation %s not available (current %s)", req.Generation, gen)
 	}
 
-	var hits []Hit
+	results := make([]ModeResult, 0, len(req.Modes))
 	for _, m := range req.Modes {
-		h, err := r.searchMode(ctx, req, m)
-		if err != nil {
-			return SearchResponse{}, err
-		}
-		hits = append(hits, h...)
+		results = append(results, r.searchMode(ctx, req, m, gen, readiness))
 	}
-	sort.SliceStable(hits, func(i, j int) bool {
-		if modeRank[hits[i].MatchKind] != modeRank[hits[j].MatchKind] {
-			return modeRank[hits[i].MatchKind] < modeRank[hits[j].MatchKind]
+	overall := "complete"
+	anyUsable := false
+	for _, res := range results {
+		if res.Coverage == "complete" || res.Coverage == "partial" {
+			anyUsable = true
 		}
-		if hits[i].Score != hits[j].Score {
-			return hits[i].Score > hits[j].Score
+		if res.Coverage == "partial" && overall == "complete" {
+			overall = "partial"
 		}
-		if hits[i].Path != hits[j].Path {
-			return hits[i].Path < hits[j].Path
+		if res.Coverage == "unavailable" && overall != "unavailable" {
+			overall = "partial"
 		}
-		return hits[i].LineStart < hits[j].LineStart
+	}
+	if !anyUsable {
+		overall = "unavailable"
+	}
+
+	var merged []Hit
+	for _, res := range results {
+		merged = append(merged, res.Hits...)
+	}
+	sort.SliceStable(merged, func(i, j int) bool {
+		if modeRank[merged[i].MatchKind] != modeRank[merged[j].MatchKind] {
+			return modeRank[merged[i].MatchKind] < modeRank[merged[j].MatchKind]
+		}
+		if merged[i].Score != merged[j].Score {
+			return merged[i].Score > merged[j].Score
+		}
+		if merged[i].Path != merged[j].Path {
+			return merged[i].Path < merged[j].Path
+		}
+		return merged[i].LineStart < merged[j].LineStart
 	})
-	// relevance floor within each match_kind
-	floored := make([]Hit, 0, len(hits))
-	top := map[string]float64{}
-	for _, h := range hits {
-		if h.Score > top[h.MatchKind] {
-			top[h.MatchKind] = h.Score
-		}
+	if len(merged) > req.MaxHits {
+		merged = merged[:req.MaxHits]
 	}
-	for _, h := range hits {
-		if h.Score >= top[h.MatchKind]*req.MinScoreRatio {
-			floored = append(floored, h)
-		}
-	}
-	if len(floored) > req.MaxHits {
-		floored = floored[:req.MaxHits]
-	}
-	return SearchResponse{Generation: gen, Hits: floored}, nil
+	return SearchResponse{
+		Generation: gen, Hits: merged, RequestedModes: req.Modes,
+		OverallCoverage: overall, ResultsByMode: results,
+	}, nil
 }
 
-func (r *RepoProvider) searchMode(ctx context.Context, req SearchRequest, mode string) ([]Hit, error) {
-	prefix := req.PathPrefix
+func emptyResult(mode string) ModeResult {
+	return ModeResult{Mode: mode, Coverage: "unavailable", UncoveredScope: []string{}, Hits: []Hit{}}
+}
+
+func (r *RepoProvider) searchMode(ctx context.Context, req SearchRequest, mode, gen string, readiness Readiness) ModeResult {
 	switch mode {
-	case "path":
-		rows, err := r.db.QueryContext(ctx,
-			`SELECT path, content_hash FROM files WHERE path LIKE ? ORDER BY path LIMIT 100`, "%"+req.Query+"%")
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		var out []Hit
-		for rows.Next() {
-			var p, h string
-			if err := rows.Scan(&p, &h); err != nil {
-				continue
-			}
-			if prefix != "" && !strings.HasPrefix(p, prefix) {
-				continue
-			}
-			out = append(out, newHit(r.Name, p, h, "path", 1.0, "", 0, 0))
-		}
-		return out, nil
-	case "exact":
-		return r.exactSearch(ctx, req)
 	case "fts":
-		return r.ftsSearch(ctx, req)
+		return r.ftsMode(ctx, req, gen, readiness)
+	case "path":
+		return r.liveMode(ctx, req, "path", gen, readiness)
+	case "exact":
+		return r.liveMode(ctx, req, "exact", gen, readiness)
 	}
-	return nil, nil
+	return emptyResult(mode)
 }
 
-func (r *RepoProvider) exactSearch(ctx context.Context, req SearchRequest) ([]Hit, error) {
-	q := strings.TrimSpace(req.Query)
-	// Narrow candidates with FTS5 first, then verify the literal in the live file.
-	// unicode61 keeps a Chinese whole sentence as one token, so a phrase query
-	// still works for CJK while identifiers use the normalized column.
-	terms := strings.Fields(normalizeIdentifiers(q))
-	match := ""
-	if len(terms) > 0 {
-		parts := make([]string, 0, len(terms))
-		for _, t := range terms {
-			parts = append(parts, "normalized_identifiers : "+quoteFTS(t))
-		}
-		match = strings.Join(parts, " AND ")
-		if len(parts) > 4 { // avoid an overly strict AND for long queries
-			match = strings.Join(parts[:4], " AND ")
-		}
-	} else {
-		match = "raw_text : " + quoteFTS(q)
+func (r *RepoProvider) ftsMode(ctx context.Context, req SearchRequest, gen string, readiness Readiness) ModeResult {
+	res := emptyResult("fts")
+	res.Backend = "fts"
+	if gen == "" || readiness != ReadinessIndexed {
+		res.CoverageReason = reason("not_indexed")
+		res.UncoveredScope = []string{"<repo_root>"}
+		return res
 	}
-	rows, err := r.db.QueryContext(ctx,
-		`SELECT path FROM fts_content WHERE fts_content MATCH ? ORDER BY rowid LIMIT 200`, match)
-	if err != nil {
-		return nil, nil
-	}
-	var candidates []string
-	for rows.Next() {
-		var p string
-		if err := rows.Scan(&p); err == nil {
-			candidates = append(candidates, p)
-		}
-	}
-	rows.Close()
-	var out []Hit
-	for _, p := range candidates {
-		if req.PathPrefix != "" && !strings.HasPrefix(p, req.PathPrefix) {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join(r.Root, p))
-		if err != nil {
-			continue
-		}
-		text := string(b)
-		idx := strings.Index(text, q)
-		if idx < 0 {
-			continue
-		}
-		var h string
-		_ = r.db.QueryRow(`SELECT content_hash FROM files WHERE path=?`, p).Scan(&h)
-		hitLine := strings.Count(text[:idx], "\n") + 1
-		start, end := excerptLines(text, idx, q)
-		out = append(out, newHit(r.Name, p, h, "exact", 1.0, excerpt(text, start, end), hitLine, hitLine))
-	}
-	return out, nil
-}
-
-func quoteFTS(s string) string {
-	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
-}
-
-func (r *RepoProvider) ftsSearch(ctx context.Context, req SearchRequest) ([]Hit, error) {
 	terms := strings.Fields(strings.ToLower(normalizeIdentifiers(req.Query)))
 	if len(terms) == 0 {
-		return nil, nil
+		res.CoverageReason = reason("scope_unreadable")
+		return res
 	}
-	// Coverage discount: AND-like ranking via bm25 with all terms, then OR fallback.
 	and := strings.Join(terms, " AND ")
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT path, bm25(fts_content) AS rank FROM fts_content WHERE fts_content MATCH ? ORDER BY rank LIMIT 100`, and)
+		`SELECT path, bm25(fts_content) FROM fts_content WHERE fts_content MATCH ? ORDER BY rank LIMIT 100`, and)
 	if err != nil {
 		rows, err = r.db.QueryContext(ctx,
-			`SELECT path, bm25(fts_content) AS rank FROM fts_content WHERE fts_content MATCH ? ORDER BY rank LIMIT 100`,
+			`SELECT path, bm25(fts_content) FROM fts_content WHERE fts_content MATCH ? ORDER BY rank LIMIT 100`,
 			strings.Join(terms, " OR "))
 		if err != nil {
-			return nil, nil
+			res.CoverageReason = reason("scope_unreadable")
+			return res
 		}
 	}
 	defer rows.Close()
-	var out []Hit
+	top := map[string]float64{}
+	var genPtr *string
+	if gen != "" {
+		g := gen
+		genPtr = &g
+	}
+	res.Generation = genPtr
 	for rows.Next() {
 		var p string
 		var rank float64
@@ -478,13 +520,129 @@ func (r *RepoProvider) ftsSearch(ctx context.Context, req SearchRequest) ([]Hit,
 		}
 		var h string
 		_ = r.db.QueryRow(`SELECT content_hash FROM files WHERE path=?`, p).Scan(&h)
-		score := -rank // bm25 returns negative values in SQLite
+		score := rank
 		if score < 0 {
 			score = -score
 		}
-		out = append(out, newHit(r.Name, p, h, "fts", score, "", 0, 0))
+		res.Hits = append(res.Hits, newHit(r.Name, p, h, "fts", score, "", 0, 0))
+		if score > top["fts"] {
+			top["fts"] = score
+		}
 	}
-	return out, nil
+	res.ScannedFiles = len(res.Hits)
+	res.CandidateFiles = len(res.Hits)
+	res.Coverage = "complete"
+	res.CoverageReason = nil
+	// relevance floor within this match_kind
+	floored := res.Hits[:0]
+	for _, h := range res.Hits {
+		if h.Score >= top["fts"]*req.MinScoreRatio {
+			floored = append(floored, h)
+		}
+	}
+	res.Hits = floored
+	return res
+}
+
+// liveMode walks the working tree with bounded cost. It is the degraded-mode
+// baseline and works with no index at all.
+func (r *RepoProvider) liveMode(ctx context.Context, req SearchRequest, mode, gen string, readiness Readiness) ModeResult {
+	res := emptyResult(mode)
+	res.Backend = "live_scan"
+	if gen != "" {
+		g := gen
+		res.Generation = &g
+	}
+	deadline := time.Now().Add(time.Duration(req.Deadline) * time.Millisecond)
+	q := req.Query
+	type cand struct {
+		path string
+		prio int
+	}
+	var cands []cand
+	limitHit, deadlineHit := false, false
+	_ = filepath.Walk(r.Root, func(p string, info os.FileInfo, err error) error {
+		if err != nil || info == nil || info.IsDir() {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			deadlineHit = true
+			return filepath.SkipAll
+		}
+		rel, err := filepath.Rel(r.Root, p)
+		if err != nil || denied(rel) || !textExt[strings.ToLower(filepath.Ext(rel))] || info.Size() > maxFileBytes {
+			return nil
+		}
+		if req.PathPrefix != "" && !strings.HasPrefix(rel, req.PathPrefix) {
+			return nil
+		}
+		if len(cands) >= defaultScanFiles {
+			limitHit = true
+			return filepath.SkipAll
+		}
+		cands = append(cands, cand{rel, priority(rel)})
+		return nil
+	})
+	sort.SliceStable(cands, func(i, j int) bool {
+		if cands[i].prio != cands[j].prio {
+			return cands[i].prio < cands[j].prio
+		}
+		return cands[i].path < cands[j].path
+	})
+	res.CandidateFiles = len(cands)
+	for _, c := range cands {
+		if ctx.Err() != nil || time.Now().After(deadline) {
+			deadlineHit = true
+			break
+		}
+		b, err := os.ReadFile(filepath.Join(r.Root, c.path))
+		if err != nil || blockedSensitive(string(b)) {
+			continue
+		}
+		res.ScannedFiles++
+		text := string(b)
+		var h string
+		if gen != "" {
+			_ = r.db.QueryRow(`SELECT content_hash FROM files WHERE path=?`, c.path).Scan(&h)
+		}
+		switch mode {
+		case "path":
+			if strings.Contains(c.path, q) {
+				res.Hits = append(res.Hits, newHit(r.Name, c.path, h, "path", 1.0, "", 0, 0))
+			}
+		case "exact":
+			if idx := strings.Index(text, q); idx >= 0 {
+				line := strings.Count(text[:idx], "\n") + 1
+				start, end := excerptLines(text, idx, q)
+				res.Hits = append(res.Hits, newHit(r.Name, c.path, h, "exact", 1.0,
+					excerpt(text, start, end), line, line))
+			}
+		}
+		if len(res.Hits) >= req.MaxHits {
+			limitHit = true
+			break
+		}
+	}
+	res.LimitHit = limitHit
+	res.DeadlineHit = deadlineHit
+	switch {
+	case deadlineHit:
+		res.Coverage, res.CoverageReason = "partial", reason("deadline")
+	case limitHit:
+		res.Coverage, res.CoverageReason = "partial", reason("scan_limit")
+	case readiness == ReadinessIndexed && gen != "":
+		res.Coverage, res.CoverageReason = "partial", reason("dirty_overlay")
+	default:
+		res.Coverage, res.CoverageReason = "complete", nil
+	}
+	if res.Coverage != "complete" {
+		scope := "<repo_root>"
+		if req.PathPrefix != "" {
+			scope = req.PathPrefix
+		}
+		res.UncoveredScope = []string{scope}
+	}
+	return res
 }
 
 func newHit(repo, path, hash, kind string, score float64, ex string, ls, le int) Hit {
@@ -492,14 +650,9 @@ func newHit(repo, path, hash, kind string, score float64, ex string, ls, le int)
 		le = ls
 	}
 	return Hit{
-		SourceURI:   fmt.Sprintf("repo://%s/%s#L%d-L%d", repo, path, ls, le),
-		Path:        path,
-		LineStart:   ls,
-		LineEnd:     le,
-		IndexedHash: hash,
-		MatchKind:   kind,
-		Score:       score,
-		Excerpt:     ex,
+		SourceURI: fmt.Sprintf("repo://%s/%s#L%d-L%d", repo, path, ls, le),
+		Path:      path, LineStart: ls, LineEnd: le, IndexedHash: hash,
+		MatchKind: kind, Score: score, Excerpt: ex,
 	}
 }
 
@@ -574,8 +727,6 @@ func (r *RepoProvider) Read(req ReadRequest) (ReadResponse, error) {
 	if end > start+200 {
 		end = start + 200
 	}
-	return ReadResponse{
-		Path: clean, LineStart: start, LineEnd: end, LiveHash: live,
-		Excerpt: excerpt(string(b), start, end), IndexStale: stale,
-	}, nil
+	return ReadResponse{Path: clean, LineStart: start, LineEnd: end, LiveHash: live,
+		Excerpt: excerpt(string(b), start, end), IndexStale: stale}, nil
 }

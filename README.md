@@ -22,6 +22,23 @@ Otto 是一个开源个人 Agent 项目（Apache-2.0）。首个应用场景是�
 | [agent-v0.md](./docs/agent-v0.md) | V0 范围与验收 |
 | [agent-references.md](./docs/agent-references.md) | 借鉴决策 |
 
+## 本地运行（V0 开发中）
+
+默认使用本地 stub 模型，不产生云外发。云模型需显式设置 `OTTO_MODEL_KEY`（外部授权，默认关闭）：
+
+```bash
+export OTTO_DATA_DIR=./data
+export OTTO_REPO_ROOT=/path/to/repo
+go run ./cmd/agentd                       # loopback gateway，token 写入 data/gateway.token
+go run ./cmd/otto new                     # 创建 Session
+go run ./cmd/otto ask <session_id> <问题>  # 走同一 /v1 API
+go run ./cmd/otto messages <session_id>
+go run ./cmd/otto run <run_id>
+go test ./...                             # 契约测试（不依赖云模型）
+```
+
+`data/` 不提交。首次进入 `ready_degraded` 即可检索；FTS 在后台增量构建，不阻塞首轮回答。
+
 ## 许可证
 
 Apache-2.0，见 [LICENSE](./LICENSE)。
