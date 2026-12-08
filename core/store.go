@@ -214,7 +214,7 @@ func (s *Store) ListSessions() ([]Session, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Session
+	out := []Session{}
 	for rows.Next() {
 		var x Session
 		if err := rows.Scan(&x.ID, &x.AgentID, &x.AgentVersion, &x.ActiveRunID, &x.ActiveAttempt, &x.CreatedAt); err == nil {
