@@ -105,7 +105,17 @@ func (e *Engine) Run(ctx context.Context, sessionID, content, clientRequestID st
 		}
 		steps++
 		e.emit(run.ID, "progress", map[string]any{"step": steps, "attempt": 1})
-		resp, err := e.Model.Chat(ctx, ChatRequest{Messages: msgs, Tools: toolSpecs})
+		remaining := maxSteps - steps
+		turnMsgs := msgs
+		if remaining <= 3 {
+			turnMsgs = append(append([]ChatMessage{}, msgs...), ChatMessage{Role: "system",
+				Content: fmt.Sprintf("[Turn budget] %d step(s) left. Stop exploring. Use the evidence already returned and give the final answer now, citing exact file paths and line numbers. If evidence is insufficient, state that explicitly.", remaining)})
+		}
+		req := ChatRequest{Messages: turnMsgs, Tools: toolSpecs}
+		if remaining <= 1 {
+			req.Tools = nil // force a final answer
+		}
+		resp, err := e.Model.Chat(ctx, req)
 		if err != nil {
 			_ = e.Store.FailRun(run.ID, sessionID, err.Error())
 			return run, "", err
@@ -200,7 +210,34 @@ func (e *Engine) doSearch(ctx context.Context, run *Run, call ToolCall, msgs []C
 		_ = e.Store.FinishInvocation(inv, "", err.Error())
 		return "", err.Error()
 	}
-	b, _ := json.Marshal(res)
+	// Keep tool output small: the model needs candidates and coverage,
+	// not the full per-mode diagnostics (those go to Run evidence/audit).
+	type slimHit struct {
+		Path      string `json:"path"`
+		LineStart int    `json:"line_start,omitempty"`
+		MatchKind string `json:"match_kind"`
+		Excerpt   string `json:"excerpt,omitempty"`
+	}
+	slim := struct {
+		Generation      string    `json:"generation"`
+		OverallCoverage string    `json:"overall_coverage"`
+		CoverageReasons []string  `json:"coverage_reasons,omitempty"`
+		Hits            []slimHit `json:"hits"`
+	}{Generation: res.Generation, OverallCoverage: res.OverallCoverage}
+	for _, m := range res.ResultsByMode {
+		if m.CoverageReason != nil {
+			slim.CoverageReasons = append(slim.CoverageReasons, m.Mode+":"+*m.CoverageReason)
+		}
+	}
+	for _, h := range res.Hits[:min(len(res.Hits), 10)] {
+		ex := h.Excerpt
+		if len(ex) > 240 {
+			ex = ex[:240]
+		}
+		slim.Hits = append(slim.Hits, slimHit{Path: h.Path, LineStart: h.LineStart,
+			MatchKind: h.MatchKind, Excerpt: ex})
+	}
+	b, _ := json.Marshal(slim)
 	out = string(b)
 	_ = e.Store.FinishInvocation(inv, fmt.Sprintf("hits=%d coverage=%s", len(res.Hits), res.OverallCoverage), "")
 	e.emit(run.ID, "tool.result", map[string]any{"invocation_id": inv.ID, "coverage": res.OverallCoverage})
@@ -253,7 +290,18 @@ func (e *Engine) doRead(ctx context.Context, run *Run, call ToolCall, msgs []Cha
 			}
 		}
 	}
-	out, _ := json.Marshal(rd)
+	type readOut struct {
+		Path       string `json:"path"`
+		LineStart  int    `json:"line_start"`
+		LineEnd    int    `json:"line_end"`
+		LiveHash   string `json:"live_hash"`
+		Excerpt    string `json:"excerpt"`
+		IndexStale bool   `json:"index_stale"`
+		Note       string `json:"note"`
+	}
+	note := "Only this bounded window is returned; use line_start to request another window."
+	out, _ := json.Marshal(readOut{Path: rd.Path, LineStart: rd.LineStart, LineEnd: rd.LineEnd,
+		LiveHash: rd.LiveHash, Excerpt: rd.Excerpt, IndexStale: rd.IndexStale, Note: note})
 	_ = e.Store.FinishInvocation(inv, fmt.Sprintf("bytes=%d stale=%v", len(rd.Excerpt), rd.IndexStale), "")
 	return string(out), ""
 }
