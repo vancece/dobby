@@ -1,4 +1,4 @@
-# @workly/otto-core
+# @workly-labs/otto-core
 
 This package reserves the npm name for the [Otto](https://github.com/vancece/otto)
 project (a local-first repository agent). It does **not** contain runtime code yet;

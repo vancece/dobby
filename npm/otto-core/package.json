@@ -1,5 +1,5 @@
 {
-  "name": "@workly/otto-core",
+  "name": "@workly-labs/otto-core",
   "version": "0.0.1",
   "description": "Name reservation for the Otto local repository agent. No runtime code yet.",
   "license": "Apache-2.0",
