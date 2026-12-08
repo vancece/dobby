@@ -164,6 +164,8 @@ V0 的 Rule 指标只验证正确加载与引用；“语义上是否完全遵�
 | 版本 | 发布门 |
 |---|---|
 | V0 | 5 个 smoke、degraded/indexed 检索 probe、索引失败降级、实测指标与零容忍全通过 |
+
+V0 还需记录云模型实跑的步数、累计 token、工具调用数与完全相同调用数；机制对比用同一问题跑三次取中位数，不能用单次结果断定优劣。
 | V1 | 15–20 incident、domain/generic 消融、固定 manifest、owner/Rule/Claim/refusal gate |
 | V2 | Capability/Skill/Tool/Delegate 变更必须跑 V1 suite，插件契约加入越权和崩溃 case |
 | V3 | 记忆注入、Effect 幂等与后台任务 case |

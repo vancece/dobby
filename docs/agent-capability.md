@@ -112,7 +112,7 @@ Knowledge、Skill、Tool 和 Delegate 最终都走同一套 invocation 记录与
 | 层 | 解决什么体验问题 | 核心机制 | 可验收指标 | 规划 |
 |---|---|---|---|---|
 | ① 检索 | 提升召回、先找对 owner 并控制噪声 | 内置 Tool 的 path/exact live fallback + 异步 FTS；V1 加 owner registry、宿主 `repo.route` 与 scoped Rule | owner 命中率、错误架构进入率、Recall@k、noiseRate、引用可核对率、索引前可用性 | V0：Tool + 异步索引；V1：route 与领域路由 |
-| ② 上下文 | 保留关键信息并控制上下文成本 | 三层组装 + 大结果 artifact；后续加入结构化压缩、预算提示与 prefix 复用 | artifact 合规率、压缩后成功率、首 token 前本地开销、cache 命中 | V0：三层组装 + artifact；压缩/预算提示后置 |
+| ② 上下文 | 保留关键信息并控制上下文成本 | 三层组装 + 大结果 artifact + 收尾预算投影；后续加入结构化压缩与 prefix 复用 | artifact 合规率、压缩后成功率、首 token 前本地开销、cache 命中 | V0：三层组装 + artifact + 收尾预算投影；压缩/prefix 复用后置 |
 | ③ 能力与工具 | 知道有哪些能力、用对工具、按 SOP 做事 | CapabilityDefinition、候选检索、模型投影、defer、`SKILL.md` 分级披露 | 能力选对率、无关能力注入数、SOP 遵循率 | V0：固定内置 repo Tool；V2：插件 SPI、Knowledge/Skill/通用 Tool |
 | ④ 循环 | 减少无效探索并及时收敛 | Operation 清单 + 执行前门控 + 最小结果验证 + 收敛判据 | 平均步数、token、任务成功率、空转率 | V0：只读最小循环；V1：Claim gate；V2：Inspector 与 checkpoint |
 | ⑤ 记忆沉淀 | 跨会话复用已确认信息 | 最小公共记忆、人工批准、注入回放 | 跨会话复用率、错误记忆注入率、版本可回放 | V3：公共记忆与个人连续性 |
