@@ -13,7 +13,8 @@ Otto 是一个本地优先的个人 Agent。第一阶段聚焦仓库问答和问
 | [agent-purpose.md](./agent-purpose.md)           | 项目目标、开发原则与范围边界                                     |
 | [agent-capability.md](./agent-capability.md)     | Agent 能力的定义、选择、调用与效果评测                                |
 | [agent-runtime.md](./agent-runtime.md)           | Run 状态机、事务、gateway、取消对账、artifact 与数据生命周期                |
-| [agent-repo.md](./agent-repo.md)                 | 仓库扫描、path/exact/FTS、Rule、generation 与 owner 路由              |
+| [agent-retrieval.md](./agent-retrieval.md)       | 内置 repo Tool、无索引降级、后台索引与检索就绪模型                       |
+| [agent-repo.md](./agent-repo.md)                 | search/read operation、Evidence、Rule 与 owner 路由               |
 | [agent-evaluation.md](./agent-evaluation.md)     | case、抗泄漏、指标、消融、外部基线与发布门                             |
 | [agent-scenarios.md](./agent-scenarios.md)       | 单会话、子任务委派、个人助手和群聊场景对应的架构要求                         |
 | [agent-architecture.md](./agent-architecture.md) | 代码分层、数据所有权、目录结构和插件分类                              |
@@ -27,6 +28,7 @@ Otto 是一个本地优先的个人 Agent。第一阶段聚焦仓库问答和问
 
 - 优先保证任务效果：答案准确、步骤受控、减少不必要的用户介入，并确保引用可核验。
 - 用真实问题评测：V0 建立 smoke 和检索 probe，V1 加入 Genie incident、消融与公平外部基线。
+- 仓库是实时外部状态：V0 通过内置只读 Tool 搜索和读取；索引只做后台加速，不能阻塞首轮可用。
 - Agent 能力分为 Knowledge、Skill、Tool 和 Delegate；Rule 与 Mode 属于上下文/运行状态，渠道、模型接入等属于运行时扩展，三者不能混用。
 - SQLite 是会话历史的唯一真源；模型流和插件响应只能经 Session writer 提交。旧 attempt 的迟到结果不得污染当前 Run。
 - V2 的 Delegate 只做同步只读的 repo-explorer/evidence-reviewer；父 Agent 保留最终责任，V3 才增加后台任务和 worktree 写隔离。

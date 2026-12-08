@@ -15,7 +15,7 @@
 | 上下文 | 内核 | Rule、稳定指令、任务消息与证据按需组装；V2 起 Skill 正文与 Tool schema 延迟披露；Session 保持单一写入者 | `core/context` |
 | 委派 | V2 内核能力 | `delegate.task` 创建独立 Child Session / Run；V2 只读同步，V3 增加后台执行与独立 worktree / branch | `core/delegate.go` |
 | 个人助手 | V3 系统能力 | 跨会话偏好与待办、持久调度、主动提醒、日常事务编排 | `modules/assistant` + 插件 |
-| RAG | 内置 provider → Capability 插件 | V0 提供 `repo.search/read`，V1 增加 `repo.route`、owner 与 Claim；V2 迁为外部插件 | `core/repo` → `plugins/repo` |
+| 仓库访问 | 内置 Tool → Capability 插件 | V0 提供立即可用的 `repo.search/read` 与异步索引；V1 增加宿主 `repo.route`、owner 与 Claim；V2 迁为外部插件 | `core/repo` → `plugins/repo` |
 | 记忆 | V3 系统能力 + 后续治理 | 最小公共记忆：显式提议/批准、scope、溯源、版本、撤回与注入回放；自动提炼、私有长期记忆和 verifier 按实测后置 | `modules/memory` |
 | 协作 | V4 系统能力 | Room、participant、MessageBus、策略求交与轮次上限；可复用 Delegate，但 Session 仍为状态所有者 | `modules/room` |
 | 多模态输入 | 后续插件 | 图片、文件、PDF 解析；OCR 按需开启；媒体落盘与脱敏 | `plugins/input-*` |
@@ -26,7 +26,7 @@
 
 内置能力和外部插件使用同一份 Capability 契约，区别只是外部插件还要通过版本化通信协议。
 
-Knowledge、Skill、Tool、Delegate 放进 Capability Registry。Channel、Model Provider、Hook、Scheduler 放进 Contribution Registry。Agent 本身只是一份配置。两类 Registry 可以共用插件进程管理，但只有 Capability Registry 中筛选出的能力会提供给模型。
+Knowledge、Skill、Tool、Delegate 是 Capability 类型；V2 起由完整 Registry 管理。V0 的 `host:repo` Tool 使用固定注册，不依赖动态插件平台。Channel、Model Provider、Hook、Scheduler 放进 Contribution Registry。Agent 本身只是一份配置。
 
 五个阶段保持单向增量：V0 建立 runtime 与 `repo.search/read`；V1 增加 `repo.route`、owner、Claim 和 eval；V2 引入 plugin SPI、Skill / Tool、checkpoint / Inspector 与只读 Delegate；V3 增加 memory、assistant、后台 Delegate 和 worktree；V4 再引入 Room 与 channel。
 
@@ -49,7 +49,7 @@ V2 只允许同步、只读、最大一层委派。V3 才加入后台状态、�
 |---|---|---|
 | **最小内核** | Session / Run / Turn、模型网关、上下文组装、策略、验证与审计；V2 增加 checkpoint、Inspector 与双 Registry | 自带，不插拔 |
 | **统一插槽协议** | V2 起提供版本化 schema、能力协商、stdio / JSON-RPC、取消与超时、`origin` / `provenance`、审批链 | 自带，不插拔 |
-| **内置入口与能力** | V0 的 CLI Contribution 与 repo Knowledge provider；使用进程内接口，不走 IPC | 默认随发行版提供 |
+| **内置入口与能力** | V0 的 CLI Contribution 与 `host:repo` 只读 Tool；使用进程内接口，不走 IPC | 默认随发行版提供 |
 | **外部插件** | V2 起把 repo 等 provider 迁到独立进程；V4 接企微/Web Channel | 独立产物，按需启动 |
 
 通用机制位于内核，具体实现位于 provider 或插件。内核负责能力发现、授权和调用，但不包含企微、特定仓库、PDF 或某种向量库的业务逻辑。插件默认不常驻，按需启动。“热注销”指停止插件进程并从 Registry 移除能力，不涉及在 daemon 进程中卸载动态库。
@@ -80,11 +80,11 @@ SQLite、配置解析、schema 校验、CLI 等通用问题交给成熟库。Ott
 
 数据库使用内嵌 SQLite。Session、公共记忆和 repo 索引分别保存在三个文件里，每个文件只有一个写入者，具体见下一节。
 
-驱动使用 `modernc.org/sqlite`。它是纯 Go 实现，内置 FTS5，不需要 C 工具链，Mac 和 Linux 都可以用 `CGO_ENABLED=0` 构建。代价是不能加载 `sqlite-vec` 这类 C 扩展。V0 本来就只做 FTS5；以后是否加入向量检索，要先看 Recall@k、MRR 和 noiseRate 的实际数据。schema 迁移、备份和保留策略由各数据库所有者负责。
+驱动使用 `modernc.org/sqlite`。它是纯 Go 实现，内置 FTS5，不需要 C 工具链，Mac 和 Linux 都可以用 `CGO_ENABLED=0` 构建。代价是不能加载 `sqlite-vec` 这类 C 扩展。V0 以 path/exact live fallback 保证立即可用，FTS5 在后台增量构建；以后是否加入向量检索，要先看 Recall@k、MRR 和 noiseRate。schema 迁移、备份和保留策略由各数据库所有者负责。
 
-知识库不是单独部署的服务，而是一个 `knowledge` provider。V0 先用进程内 repo provider 跑通 `repo.search/read`、FTS5 和引用；V1 增加 `repo.route`、owner 与 Claim；V2 再迁到独立插件进程，上层调用方式不变。
+仓库不是整体注入模型的 Knowledge，而是可查询的实时外部状态。V0 先用进程内 `host:repo` Tool 跑通 search/read、无索引 fallback、后台 FTS 和引用；V1 增加宿主 route、owner 与 Claim；V2 再迁到独立插件进程，上层调用方式不变。就绪与降级模型见 [仓库工具与检索索引](./agent-retrieval.md)。
 
-repo provider 负责扫描文件和工程约定、处理 ignore、维护内容哈希、FTS5 索引和 `index_generation`。`agentd` 不读取它的内部表，只把本次回答实际使用的结果复制成 Run evidence。公共记忆从 V3 开始，使用另一条写入路径，见 [agent-spi.md](./agent-spi.md)。
+repo provider 负责 live search/read、工程约定、ignore、内容哈希、dirty overlay、后台 FTS 和 `index_generation`。`agentd` 不读取它的内部表，只把本次回答实际使用的结果复制成 Run evidence。公共记忆从 V3 开始，使用另一条写入路径，见 [agent-spi.md](./agent-spi.md)。
 
 ### SQLite 与数据所有权
 
@@ -100,9 +100,9 @@ repo provider 负责扫描文件和工程约定、处理 ignore、维护内容�
 
 会话历史的事实源是 `Message`（仅 user 与 final assistant）加按序排列的 `Invocation` transcript；流式增量、推理草稿和临时投影不是历史事实源。Child Session 使用同一模型，并通过上述四个 Session 字段表达类型、父子、根和分支关系。
 
-repo 插件只通过 SPI 返回 `SearchResult`：规范化 source URI、文件路径、行范围、内容哈希、索引 generation、score 与必要摘录。`agentd` 将本次实际使用的结果复制为 Run evidence，保证审计与回放；它不查询 repo 的内部表。
+repo 插件按 operation 通过 SPI 返回版本化的 `SearchResult`、`ReadResult` 或 `RouteResult`。SearchResult 含逐 mode backend/coverage、limit 状态与可空 generation；ReadResult 含 live 内容和 hash；RouteResult 含 owner、权威入口和结构化 search ops。`agentd` 将实际使用的结果复制为 Run evidence，保证审计与回放；它不查询 repo 的内部表。
 
-索引更新和对话 Run 不做跨库事务。每次检索绑定一个已提交的 `index_generation`；后台构建新 generation，完成后原子切换，失败则继续使用旧 generation。各所有者独立负责 schema migration、备份与保留策略。
+索引更新和对话 Run 不做跨库事务。有 committed index 时检索绑定 generation；首次索引未完成时 Run 固定 `ready_degraded` 并使用 live fallback。后台 generation 完成后只供后续 Run 使用；首次失败保持 degraded，增量失败保留旧 generation 并让未覆盖最新变更的 FTS 标记 stale。各所有者独立负责 schema migration、备份与保留策略。
 
 ## 三、目录骨架
 
@@ -181,8 +181,8 @@ V2 起，插件可以提供两类东西：一类是模型完成任务时会使�
 
 | 类型 | 提供什么 | 例子 |
 |---|---|---|
-| `knowledge` | 可路由、检索的事实与证据 | `repo.route`、`repo.search`、文档库搜索 |
-| `tool` | 可执行能力（MCP / CLI 封装） | 只读 SQL、git 检索 |
+| `knowledge` | 相对稳定、由宿主检索注入的资料 | 文档库、公共记忆、人工维护的仓库地图 |
+| `tool` | 模型主动调用的确定性能力 | V0 `repo.search/read`；V2 只读 SQL、git 检索 |
 | `skill` | 流程与 SOP（`SKILL.md` 渐进式披露） | 排查手册、发布流程 |
 | `delegate` | 宿主编排的独立 Child Run（V2 只读同步） | repo-explorer、evidence-reviewer |
 
@@ -209,7 +209,7 @@ Agent 角色配置、Rule、Mode 和 policy 都不是 Capability：Agent 决定�
 
 Capability 与 Contribution 的契约放在 SPI；索引、检索、企微和具体仓库适配由插件实现。内核只负责发现、筛选、授权、调用、验证和保存证据。
 
-**Capability id 使用开放命名空间字符串，不做封闭枚举**，例如 `repo.route`、`repo.search`、`repo.read`；`kind` 使用 `knowledge` / `skill` / `tool` / `delegate`。Registry 不按业务名称写 `switch`；新增全新 operation contract 仍需升级 SPI，不能用“只改声明”掩盖协议变化。
+**Capability id 使用开放命名空间字符串，不做封闭枚举**，例如 `repo.route`、`repo.search`、`repo.read`；三者的 `kind` 均为 `tool`，其中 route 为 `host_only`。Registry 不按业务名称写 `switch`；新增全新 operation contract 仍需升级 SPI，不能用“只改声明”掩盖协议变化。
 
 ### 与 VSCode 插件概念的关系（现在仍成立的部分）
 

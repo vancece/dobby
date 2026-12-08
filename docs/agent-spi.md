@@ -2,7 +2,7 @@
 
 > Otto 文档集 · 索引见 [README.md](./README.md)
 
-这篇记录跨进程插件真正需要遵守的协议，包括五份 schema、调用格式、进程生命周期和能力筛选规则。`repo.route`、owner registry 与 Claim verifier 是 V1 内置能力；外部插件 / SPI、Skill / Tool、Inspector、checkpoint 与同步只读 Delegate 从 V2 开始；公共记忆和后台 Delegate / worktree 从 V3 开始；远程 identity、Room 与 Channel 从 V4 开始。安全规则见 [agent-security.md](./agent-security.md)，版本安排见 [agent-roadmap.md](./agent-roadmap.md)。
+这篇记录跨进程插件真正需要遵守的协议，包括五份 schema、调用格式、进程生命周期和能力筛选规则。V0 已有固定的内置 `repo.search/read` Tool，V1 增加宿主 `repo.route`；外部插件 / SPI、Skill / 通用只读 Tool、Inspector、checkpoint 与同步只读 Delegate 从 V2 开始。公共记忆和后台 Delegate / worktree 从 V3 开始；远程 identity、Room 与 Channel 从 V4 开始。安全规则见 [agent-security.md](./agent-security.md)，仓库 Tool 与索引见 [agent-retrieval.md](./agent-retrieval.md)。
 
 ## 一、SPI 五份 schema（字段草案）
 
@@ -36,7 +36,7 @@
   }
 ```
 
-上例是 V2 外部 repo 插件的完整清单；V0 使用进程内 `repo.search/read`，V1 再提供内置、`host_only` 的 `repo.route`。V2 迁到 stdio 插件时保持这些 operation 的既有 schema 与语义，不要求 `repo.troubleshoot`。
+上例是 V2 外部 repo 插件的完整清单；V0 使用进程内、模型可见的只读 Tool `repo.search/read`，V1 再提供宿主固定调用、`host_only` 的 `repo.route`。V2 迁到 stdio 插件时保持这些 operation 的既有 schema 与语义，不要求 `repo.troubleshoot`。
 
 字段来源：Goose `ExtensionConfig` 三型与 `available_tools` 白名单、Cursor/Agent Skills 的贡献点与渐进式披露、OpenHarness `plugin.json` 清单。`permissions` 必须编译为当前平台可验证的 enforcement plan；若声明所需等级高于当前 S0/S1/S2 能力，插件拒绝启动，不能把字符串声明当成已经隔离。
 
@@ -53,13 +53,13 @@ Contribution Registry 从 V2 起直接由已校验 manifest 建立，不另增 R
 ```json
 {
   "id": "repo.search",
-  "kind": "knowledge",
+  "kind": "tool",
   "provider": "plugin:repo",
   "version": "0.1.0",
   "contract_version": "1.0",
   "discovery": {
     "title": "Search repository",
-    "description": "Search indexed repository evidence for code and engineering rules.",
+    "description": "Search live or indexed repository evidence for code and engineering rules.",
     "when_to_use": ["answering repository questions", "locating code or rules"],
     "when_not_to_use": ["changing files", "calling remote systems"],
     "tags": ["repo", "search", "evidence"]
@@ -79,9 +79,9 @@ Contribution Registry 从 V2 起直接由已校验 manifest 建立，不另增 R
           "path_prefix": { "type": ["string", "null"] },
           "glob": { "type": ["string", "null"] },
           "max_hits": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 },
-          "index_generation": { "type": "string", "minLength": 1 }
+          "index_generation": { "type": ["string", "null"], "minLength": 1 }
         },
-        "required": ["query", "modes", "index_generation"],
+        "required": ["query", "modes"],
         "additionalProperties": false
       },
       "output_schema": { "$ref": "search-result.schema.json" },
@@ -112,9 +112,9 @@ Contribution Registry 从 V2 起直接由已校验 manifest 建立，不另增 R
 
 `description` 必须同时说明“做什么”和“何时使用”；`when_not_to_use` 用于降低误选。`behavior` 与 cost hints 只参与候选排序和 UI，不构成授权依据。未知 `kind` 可以注册和查询，但只有宿主支持其 operation contract 时才能进入模型投影。
 
-V2 Registry 只接受 `read_only=true`、`destructive=false` 且无外部副作用的 Tool；manifest 与 runtime list 声明不一致时拒绝注册。副作用 Tool 必须等 V3 的 EffectIntent、幂等键、receipt 与崩溃对账契约就绪后才可启用。
+V0 固定内置 repo Tool 不经过动态安装，但仍使用同一 schema、Invocation 和验证语义。V2 Registry 只接受 `read_only=true`、`destructive=false` 且无外部副作用的通用 Tool；manifest 与 runtime list 声明不一致时拒绝注册。副作用 Tool 必须等 V3 的 EffectIntent、幂等键、receipt 与崩溃对账契约就绪后才可启用。
 
-`repo.search` 的事实源是 [仓库 Provider 契约](./agent-repo.md)：`modes` 只接受 `path | exact | fts`，Run 绑定已提交的 `index_generation`；输出必须包含实际 `generation`，每个 hit 包含 `source_uri`、路径、行范围、`indexed_hash`、`match_kind`、分数与摘录。这里不另维护一套简化语义。
+`repo.search` 的事实源是 [仓库 Provider 契约](./agent-repo.md)：`modes` 只接受 `path | exact | fts`；Run 有 committed index 时绑定 generation，否则使用 live fallback。输出必须包含 backend、coverage、limit 状态与可空 generation；每个 hit 包含 `source_uri`、路径、行范围、`indexed_hash`、`match_kind`、分数与摘录。这里不另维护一套简化语义。
 
 ### 插件安装与注册流程
 
@@ -160,7 +160,14 @@ V2 每个 `plugin id@version` 最多一个宿主进程，且该进程 **单路�
     "operation": "search",
     "contract_version": "1.0"
   },
-  "input": { "query": "why did the PR gate fail?" },
+  "input": {
+    "query": "why did the PR gate fail?",
+    "modes": ["exact", "fts"],
+    "path_prefix": null,
+    "glob": null,
+    "max_hits": 20,
+    "index_generation": null
+  },
   "context": {
     "identity": "local:user",
     "data_scope": "project:genie",
@@ -183,8 +190,8 @@ V2 每个 `plugin id@version` 最多一个宿主进程，且该进程 **单路�
 
 1. 先计算完整 eligible set；V2 仍是单 CLI principal，远程 identity、Room 与 Channel 的权限求交到 V4 才启用；
 2. 按用户意图从 discovery metadata 检索候选，确定性排序并限制候选数与 token；
-3. `knowledge` 投影为宿主检索入口，`tool` 投影为带 JSON Schema 的模型工具；
-4. V1 的内置 `repo.route` 为 `host_only`：可进入宿主 eligible set 和 invocation 记录，但不进入模型 disclosed/selected，也不计模型 Tool 步；V2 实现迁到 stdio 插件后仍保持该语义；
+3. `knowledge` 由宿主检索并注入稳定资料；`tool` 投影为带 JSON Schema 的模型工具。V0 的 `repo.search/read` 使用固定投影，不等待 V2 Registry；
+4. V1 的 `repo.route` 是 `host_only` Tool operation：进入宿主 invocation 记录，但不进入模型 disclosed/selected，也不计模型 Tool 步；V2 实现迁到 stdio 插件后仍保持该语义；
 5. `skill` 常驻时只投影 name + description，选中后加载正文；资源文件按 Skill 引用继续展开；
 6. `delegate` 只投影宿主持有的 `delegate.task` schema；允许的 child Agent profile 由当前 Agent 配置和 policy 求交，不把每个 Agent 都伪装成 Tool；
 7. Extension Contribution 和 Agent 配置永不直接投影给模型；
@@ -223,7 +230,7 @@ MCP server 可以包装成一种 `tool` 插件接入 Otto。只有 Capability Re
 
 Agent 是**可复用配置，不是 Capability、进程或状态所有者**；`capabilities` 与全局启用集求交得到有效能力集（见本文件「启用集与作用域」），`model` 交由统一模型网关选择 provider，`context` 决定该 Agent 的上下文与记忆策略。`delegation` 只能收窄宿主上限；V2 固定 `max_depth=1`、`max_concurrency=1`、`workspace_mode=shared_read_only`，只支持同步 Delegate。
 
-Session 创建时固定 `agent_id@version`。V0 Run 保存最小运行上下文：Agent / 模型 / 提示版本、repo generation、Rule 策略与实际 invocation；V2 起计算并保存完整不可变 `capability_snapshot`（eligible/disclosed/selected、定义与 schema hash、provider 和有效策略）。运行中的 Registry、Agent 或 policy 变化不影响当前 Run。Session 恢复默认继续使用原版本，升级必须显式 `migrate` 并记录前后版本。
+Session 创建时固定 `agent_id@version`。V0 Run 保存最小运行上下文：Agent / 模型 / 提示版本、repo readiness、可选 generation、Rule 策略与实际 invocation；V2 起计算并保存完整不可变 `capability_snapshot`（eligible/disclosed/selected、定义与 schema hash、provider 和有效策略）。运行中的 Registry、Agent 或 policy 变化不影响当前 Run。Session 恢复默认继续使用原版本，升级必须显式 `migrate` 并记录前后版本。
 
 ### 4. `message.schema.json` — 统一 Message
 

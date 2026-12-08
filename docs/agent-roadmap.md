@@ -26,7 +26,8 @@
 - Agent 配置、单 Session、单 active Run、`client_request_id` 幂等准入与文本流式输出；
 - Run 状态机、Invocation transcript、模型/capability owner guard、admission / commit 唯一提交点；重启时完整对账；
 - 内核定义最小 `CapabilityDefinition` 和调用记录；
-- **内置** repo Knowledge provider：scan/ignore、path + exact + FTS、`search/read`、基础 Rule 与文件/行号引用；
+- **内置** `host:repo` 只读 Tool：path/exact live fallback、`search/read`、基础 Rule 与文件/行号引用；FTS 在后台增量建立；
+- 最小拒答分类：`not_found | search_incomplete | inaccessible | out_of_scope`，不提前实现结构化 Claim graph；
 - SQLite 保存 Session、Message、Run、Invocation、Evidence 与 Artifact metadata；重启后能加载历史会话；
 - 大结果 artifact 化；cloud model 默认禁止，显式 opt-in 后仍经过 context gate；
 - Run schema 预留可空的 `parent_run_id`，但 V0 不创建 Child Run，也不实现 Delegate；
@@ -39,7 +40,7 @@ owner registry、`repo.route`、结构化 Claim gate、外部插件、双 Regist
 
 ### 完成条件
 
-完整走通：`启动 → 加载固定仓库 → path/exact/FTS 检索 → live read → 返回可核对引用 → 重启后加载历史`。重复 HTTP 请求不产生双 Run；无授权客户端不能读取 Session；敏感内容不进索引或云模型；stale-owner callback 不改写当前 Run。
+完整走通：`启动 → 加载固定仓库 → 不等待索引即可 path/exact → live read → 返回可核对引用 → 后台 FTS 就绪后增强检索 → 重启后加载历史`。FTS 失败时基础 Tool 仍可用；partial/unavailable 空结果不会被解释为“不存在”。重复 HTTP 请求不产生双 Run；无授权客户端不能读取 Session；敏感内容不进索引或云模型；stale-owner callback 不改写当前 Run。
 
 ## 三、V1 · 领域仓库助手
 
@@ -62,7 +63,7 @@ route 低置信时能安全收窄或拒答；历史架构不能冒充当前 owne
 
 - 五份版本化 schema、Capability / Contribution 双 Registry；
 - stdio / JSON-RPC plugin host：initialize、list、invoke、cancel、shutdown；
-- Knowledge / Skill / Tool，Skill metadata → 正文两级披露；V2 Tool 仅允许 `read_only=true`，副作用 Tool 不进入启用集；
+- Knowledge / Skill / 通用 Tool，Skill metadata → 正文两级披露；V2 Tool 仅允许 `read_only=true`，副作用 Tool 不进入启用集；V0 固定 repo Tool 不重复设计；
 - 宿主持有的 `delegate.task`，使用版本化 `TaskSpec` / `ResultEnvelope`；
 - `repo-explorer` 与 `evidence-reviewer` 两个只读 Agent profile：独立 Child Session / Run、同步执行、最大深度一层、同一父 Run 最多一个在跑子任务；
 - 父 Run 只传递明确的 evidence 与约束，只接收结构化结果；父 Agent 负责冲突处理、最终验证与用户承诺；

@@ -11,7 +11,8 @@ Otto 是一个开源个人 Agent 项目（Apache-2.0）。首个应用场景是�
 | [agent-purpose.md](./docs/agent-purpose.md) | 目的、原则、边界、分期 |
 | [agent-capability.md](./docs/agent-capability.md) | Agent 能力的发现、选择、调用与评测 |
 | [agent-runtime.md](./docs/agent-runtime.md) | Run 状态机、事务、gateway、artifact 与数据生命周期 |
-| [agent-repo.md](./docs/agent-repo.md) | 仓库扫描、path/exact/FTS、Rule 与 owner 路由 |
+| [agent-retrieval.md](./docs/agent-retrieval.md) | 内置 repo Tool、无索引降级与后台索引 |
+| [agent-repo.md](./docs/agent-repo.md) | 仓库 operation、Evidence、Rule 与 owner 路由 |
 | [agent-evaluation.md](./docs/agent-evaluation.md) | case、抗泄漏、指标、消融与发布门 |
 | [agent-scenarios.md](./docs/agent-scenarios.md) | 场景与架构契约 |
 | [agent-architecture.md](./docs/agent-architecture.md) | 架构、形态、目录、插件分类 |

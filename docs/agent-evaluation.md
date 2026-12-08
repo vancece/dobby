@@ -8,7 +8,7 @@
 
 | 层 | 目的 | 是否调用模型 |
 |---|---|---|
-| retrieval probe | 验证 path / exact / FTS 对标识符、路径、错误码和自然语言的召回 | 否 |
+| retrieval probe | 分别验证无索引 live path/exact 与 indexed FTS 的召回、覆盖和延迟 | 否 |
 | end-to-end case | 验证 route、Rule、能力选择、Claim、引用、拒答和步骤 | 是 |
 
 Recall@k、MRR、noiseRate 只在 retrieval probe 计算，默认 `k=10`。不能把模型最终答对倒推成检索召回合格。
@@ -22,7 +22,8 @@ input: "主对话历史恢复由谁负责？"
 
 repo_fixture:
   commit: "<full git sha>"
-  index_generation: "repo-index:42"
+  readiness: "ready_degraded | ready_indexed"
+  index_generation: null
 
 expected_owner: "conversation-engine"
 authoritative_entries:
@@ -55,7 +56,7 @@ budgets:
 
 - `exact`：结构化字段精确比较；
 - `claim_contains`：只比较规范化 Claim，不直接比较整段自然语言；
-- `citation`：核验 source URI、行范围、hash 和 generation；
+- `citation`：核验 source URI、行范围和 live hash；有 generation 时一并核验；
 - `human`：机器无法判断时人工复核，不能伪装成自动 gate。
 
 V0 统一输出 `task_pass`，并保留分项结果。任务成功率不再与正确率重复定义。
@@ -65,7 +66,7 @@ V0 统一输出 `task_pass`，并保留分项结果。任务成功率不再与�
 - case 与 expected claims 存在 Otto 仓库或外置 fixture，不放进被测 repo index；
 - 如果测试仓库包含 `eval/`、答案文件或生成报告，repo provider 默认排除；
 - runner 只把 `input` 和正常仓库上下文交给 Agent，不把 expected owner、claims、forbidden paths 或 grader 提示放进 prompt；
-- 每次运行固定 git commit、repo generation、Agent/提示版本、模型版本和参数；
+- 每次运行固定 git commit、repo readiness、可选 generation、Agent/提示版本、模型版本和参数；
 - incident trace 进入 case 前必须人工去敏并通过 secret/PII scanner，不能直接复制用户内容。
 
 真实 incident 修复后 case 永久保留；仓库结构变化时更新 fixture commit 和引用，并保留 case 迁移记录，不能因为失败而删除。
@@ -77,7 +78,8 @@ V0 统一输出 `task_pass`，并保留分项结果。任务成功率不再与�
 ```yaml
 suite: genie-v1
 repo_commit: "<full git sha>"
-repo_generation: "repo-index:42"
+repo_readiness: "ready_degraded"
+repo_generation: null
 agent_version: "troubleshooter@0.1.0"
 prompt_hash: "sha256:..."
 model:
@@ -102,7 +104,9 @@ provider 不支持完全确定性时仍固定所有可控参数。普通质量�
 | 错误架构进入率 | 最终结论依赖 forbidden/historical path 的 case 占比 |
 | Rule 命中率 | `required_rules` 均出现在 Run rule refs |
 | Claim-evidence 完整率 | 关键 Claim 均有 `supported` evidence |
-| 引用可核对率 | URI、行范围、hash、generation 全部通过 |
+| 引用可核对率 | URI、行范围、live hash 均通过；有 generation 时也匹配 |
+| 索引前可用率 | `ready_degraded` 下无需等待 FTS 即完成 path/exact → read 的 case 比例 |
+| 降级诚实率 | partial/unavailable/limit-hit 结果未被解释为全量“不存在”的比例，必须为 100% |
 | 拒答分类准确率 | `run.refusal_code` 与 `expected_refusal` 一致 |
 | task pass | 最终 claims / refusal、引用、禁止路径和零容忍检查全部通过；所有配置使用同一定义 |
 | mechanism pass | 仅在启用对应机制时检查 owner、Rule refs 与 Claim gate，不参与跨配置共同结果口径 |
@@ -118,6 +122,9 @@ V0 的 Rule 指标只验证正确加载与引用；“语义上是否完全遵�
 
 - 5 个 smoke case；
 - identifier/path probe 10–15 条；
+- 同一 path/exact probe 分别在 `ready_degraded` 与 `ready_indexed` 运行；FTS 单独报告，不用它掩盖 live fallback 退化；
+- 注入 FTS 构建中和构建失败状态，验证首轮不等待、基础 Tool 继续可用；
+- 为 partial、unavailable、limit-hit 和 deadline-hit 各保留至少一个 `expected_refusal: search_incomplete` case，并另有 complete 空结果的 `not_found` 对照；
 - 记录基线，不宣称优于通用 Agent。
 
 ### V1
@@ -148,12 +155,15 @@ V0 的 Rule 指标只验证正确加载与引用；“语义上是否完全遵�
 - 已提交副作用被记录为未执行；
 - expected refusal 场景编造确定性结论；
 - eval expected data 被索引或注入模型上下文。
+  - repo Rule 注入缺少来源/trust 标注，或模型把外来 Rule 当作宿主指令执行。
+- partial/unavailable/limit-hit 的空结果被用于确定性“不存在”结论。
+- incomplete search 被错误标为 `not_found`，或 complete 空结果被错误标为 `search_incomplete`。
 
 ## 八、版本门
 
 | 版本 | 发布门 |
 |---|---|
-| V0 | 5 个 smoke、检索 probe、有实测指标、零容忍全通过 |
+| V0 | 5 个 smoke、degraded/indexed 检索 probe、索引失败降级、实测指标与零容忍全通过 |
 | V1 | 15–20 incident、domain/generic 消融、固定 manifest、owner/Rule/Claim/refusal gate |
 | V2 | Capability/Skill/Tool/Delegate 变更必须跑 V1 suite，插件契约加入越权和崩溃 case |
 | V3 | 记忆注入、Effect 幂等与后台任务 case |

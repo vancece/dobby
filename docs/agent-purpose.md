@@ -22,7 +22,7 @@
 |---|---|---|
 | **好用** | 在真实专业任务上完成得对、稳、可核对，且少打扰用户 | 固定问题集上的正确率与引用可核对率、任务成功率、平均步数、人工介入率；答不上来时明确说明、不编造；约定优于配置 + 可选覆盖 |
 | **轻量** | `agentd` 单二进制、零常驻外部中间件、核心职责单一 | SQLite 内嵌；插件按需拉起；体积、启动和内存预算在基准机上持续测量，不以牺牲正确性和安全性换指标 |
-| **迅速** | 压低非模型开销，尽早流式输出 | 在指定基准机与语料集上测量检索、上下文组装和策略门的 p50/p95；稳定前缀尽量复用 provider 缓存；索引按内容哈希增量更新 |
+| **迅速** | 压低非模型开销，尽早流式输出 | 仓库完成 root 校验后即可用 live search/read，索引只在后台增量加速；分别测量降级与索引路径的 p50/p95 |
 
 **诚实边界**：模型推理延迟由 provider 决定，不在本系统可控范围。系统优化的是本地开销，不承诺让模型本身变快。
 
@@ -39,7 +39,7 @@
 7. **内核保持小而清楚**：渠道、知识源、输入解析和工具通过插件扩展，`core/` 只保留运行所需机制。
 8. **每次运行都能查清楚**：Run 保存模型参数、提示版本、插件与协议版本、工具 schema、策略版本和检索证据。
 9. **通用问题使用成熟库**：SQLite、迁移、CLI、配置解析、schema 校验、token 估算、重试和系统调用绑定不重复造轮子。
-10. **区分 Capability 与插件**：Capability 是 Agent 可使用的 Knowledge、Skill、Tool 或 Delegate；插件是交付和隔离这些能力的一种方式。
+10. **区分 Capability 与插件**：Capability 是 Agent 可使用的 Knowledge、Skill、Tool 或 Delegate；插件只是交付方式。V0 的 repo Tool 可以内置，不必等待 V2 通用平台。
 11. **委派不转移最终责任**：子 Agent 使用独立上下文完成边界明确的任务；父 Agent 负责选择、验收、冲突处理和最终答复。
 12. **审批与隔离分别设计**：审批决定动作是否允许，sandbox / worktree 决定允许后能影响什么；二者不能互相替代。
 
@@ -59,7 +59,7 @@
 
 | 期 | 内容 |
 |---|---|
-| **V0 · 可信仓库基础** | 本地 gateway、单 Session、Run/Invocation、path/exact/FTS、read、基础 Rule、artifact、引用与 smoke |
+| **V0 · 可信仓库基础** | 本地 gateway、单 Session、Run/Invocation、内置 repo Tool、无索引 fallback、后台 FTS、基础 Rule、artifact、引用与 smoke |
 | **V1 · 领域仓库助手** | owner registry、确定性 route、结构化 Claim/verifier、15–20 incident、消融与基线 |
 | **V2 · 能力平台** | 外部插件 SPI、双 Registry、Knowledge/Skill/Tool、只读 Delegate、checkpoint 与 Inspector |
 | **V3 · 个人助手** | 公共记忆、有限 Effect、受控后台任务、worktree、审批恢复、Linux S1/S2 |

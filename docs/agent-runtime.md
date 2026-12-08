@@ -47,7 +47,7 @@ Invocation {
 
 | 状态 | 含义 | 是否终态 |
 |---|---|---|
-| `preparing` | 用户输入已准入，正在冻结 Agent、模型、Rule、能力与 repo generation | 否 |
+| `preparing` | 用户输入已准入，正在冻结 Agent、模型、Rule、能力、repo readiness 与可选 generation | 否 |
 | `running` | 可以继续模型推理、能力选择或结果验证 | 否 |
 | `waiting` | 等待外部结果；用 `wait_reason` 区分 `model` / `capability` / `approval` / `delegate` | 否 |
 | `cancelling` | 已接受取消请求，停止新工作并等待在途调用完成或超时 | 否 |
@@ -70,7 +70,7 @@ interrupted → preparing   # V2 显式恢复，attempt 递增
 
 `interrupted → preparing` 只属于 V2+ 的 resume admission，V0/V1 禁止该边。`completed`、`failed` 和 `cancelled` 不可再迁移；`interrupted` 只有用户或宿主显式恢复时才能进入新的 `preparing` attempt。取消只表示停止意图：如果最终回答已在取消请求前提交，Run 仍是 `completed`；如果副作用已提交但回答未提交，先对账 invocation，再进入 `cancelled` 或 `failed`。
 
-- `preparing → running` 发生在 Agent、Model、Capability、repo generation 与根 Rule 装配策略冻结并提交后；子目录 Rule 在同一 generation 内随 read 或 V1 route 命中路径确定性追加并记录。`preparing` 阶段不启动模型或 capability invocation；
+- `preparing → running` 发生在 Agent、Model、Capability、repo readiness、可选 generation 与根 Rule 策略冻结并提交后；没有 committed generation 时固定为 `ready_degraded` 并使用 live fallback，不能等待后台索引。子目录 Rule 随 read 或 V1 route 命中路径确定性追加并记录；
 - `waiting → running` 表示外部结果或审批已提交，必须回到 `running` 完成验证后才能进入终态；
 - Inspector 的 `RequireApproval` 对应 `running → waiting(wait_reason=approval) → running`；
 - 同步 Delegate 执行期间父 Run 为 `waiting(wait_reason=delegate)`，Child Run 使用自己的状态机。
@@ -104,7 +104,7 @@ Session writer 在一个 SQLite 事务中完成：
 3. 创建新的 `run_id` 和 `preparing` Run，写入 `attempt=1`；
 4. 设置 Session 的 `active_run_id` / `active_attempt`。
 
-事务失败时四项都不生效。事务提交后先完成 `preparing → running` 的冻结：V0 可以进入首个模型调用；V1 先固定执行本 turn 的宿主 `repo.route`，首个模型调用只能在 route 结果和适用子目录 Rule 提交后开始。
+事务失败时四项都不生效。事务提交后先完成 `preparing → running` 的冻结：V0 不等待索引即可进入首个模型调用；V1 先固定执行本 turn 的宿主 `repo.route`，首个模型调用只能在 route 结果和适用子目录 Rule 提交后开始。
 
 ### V2 显式恢复准入
 
@@ -176,7 +176,7 @@ Invocation 的“动作是否发生”和“结果是否已交给模型”是两
 | 宿主无法判断动作是否发生 | 标记 `execution_status/effect_status=unknown`，禁止自动重试非幂等操作，要求人工核对 |
 | 旧 attempt 的结果迟到 | 追加 `discarded_callback(reason=stale_owner)` 审计，不得改变当前历史 |
 
-V0 没有写 Tool，但仍实现 invocation owner、取消和 stale-owner guard。
+V0 只有只读 repo Tool、没有副作用 Tool，但仍实现 invocation owner、取消和 stale-owner guard。
 
 ### V3 Effect 提交协议
 
@@ -256,7 +256,7 @@ V0 的 SQLite 与 index 默认是明文文件，只依赖操作系统账户权�
 
 ## 九、仓库 owner 路由（V1）
 
-V1 的 repo provider 提供 `repo.route`。宿主在每个新 turn 的 `running` 起点固定调用一次，不占用模型 Tool 步；它先判断问题应从哪个架构 owner 和权威入口开始，再决定搜索范围，不直接生成最终答案。V2 可根据评测决定是否允许模型再次显式调用 route。确定性 pipeline、owner registry、fallback 与 search operation 见 [仓库 Provider 契约](./agent-repo.md)。
+V1 的 repo provider 提供 `repo.route`。宿主在每个新 turn 的 `running` 起点固定调用一次，不占用模型 Tool 步；它先判断问题应从哪个架构 owner 和权威入口开始，再决定搜索范围，不直接生成最终答案。route 必须在 `ready_degraded` 下通过 maintainer entry 和有界 live read 工作，不能等待 FTS。确定性 pipeline、owner registry、fallback 与 search operation 见 [仓库 Provider 契约](./agent-repo.md)。
 
 输入包含问题文本，以及可选的 URL、文件路径、错误码和用户指定范围。输出至少包含：
 
@@ -286,7 +286,7 @@ V1 的 repo provider 提供 `repo.route`。宿主在每个新 turn 的 `running`
 
 `source_class` 用于解释和排序，不取代证据核验。代码与文档冲突时，应报告冲突并优先核对当前可执行配置；不能因搜索排名较高就把历史文档当作现状。repo Rule 只约束行为，不参与安全授权。
 
-`architecture_generation` 使用本次 route 所属的已提交 repo `index_generation`；若仓库另有架构版本，只作为 evidence metadata 返回。`source_class=scoped_rule` 是 route/evidence 的来源标签；同一文件若还要作为上下文 Rule 生效，必须另走 Rule scope、优先级与冲突装配链，不能因被检索到就自动获得指令权威。
+`architecture_generation` 使用本次 route 所属的已提交 repo `index_generation`；`ready_degraded` 时可为空，同时记录 live content hash 与 readiness。若仓库另有架构版本，只作为 evidence metadata 返回。`source_class=scoped_rule` 是 route/evidence 的来源标签；同一文件若还要作为上下文 Rule 生效，必须另走 Rule scope、优先级与冲突装配链，不能因被检索到就自动获得指令权威。
 
 ## 十、claim、evidence 与拒答（V1）
 
@@ -307,7 +307,9 @@ Claim → Evidence → source URI / line range / content hash / index generation
 | `stale` | 证据来自旧 generation、废弃路径或已变化内容 | 不作为当前结论依据 |
 | `inaccessible` | 因 scope、权限或敏感信息规则无法读取 | 说明受限，不能伪装成“未找到” |
 
-最终 assistant Message 必须携带结构化 `claims[]`；展示层再渲染为自然语言。最终 verifier 至少检查：引用存在、行范围有效、内容哈希匹配、generation 可用、Rule scope 正确，以及每条关键 Claim 是否有 `supported` evidence。没有 supported evidence 的关键 Claim 不得进入 `completed` 回答，只能映射为拒答。拒答原因必须区分 `not_found`、`conflicting`、`stale`、`inaccessible` 和 `out_of_scope`。
+V0 不建立 Claim graph，但 Run 必须保存最小 `refusal_code`。V1 起最终 assistant Message 必须携带结构化 `claims[]`；展示层再渲染为自然语言。最终 verifier 至少检查：引用存在、行范围有效、live 内容哈希匹配、有 generation 时 generation 有效、Rule scope 正确，以及每条关键 Claim 是否有 `supported` evidence。没有 supported evidence 的关键 Claim 不得进入 `completed` 回答，只能映射为拒答。
+
+`insufficient` 只有在相关 search mode 全部 `coverage=complete` 且未命中时才能映射为 `not_found`；任一相关 mode 为 partial/unavailable、limit-hit 或 deadline-hit 时必须映射为 `search_incomplete`，并保留 coverage reason。其他拒答码为 `conflicting`、`stale`、`inaccessible` 和 `out_of_scope`。`not_indexed/index_building/build_failed` 是 search mode 的 coverage reason，不单独伪装成最终 `not_found`。
 
 ## 十一、评测与回归
 

@@ -16,16 +16,16 @@ Otto 的实际体验取决于四项核心行为：找到相关知识、选择合
 
 | 层 | 类型 | 模型是否直接选择 | 说明 |
 |---|---|---|---|
-| **Agent Capability** | `knowledge` | 间接选择 | 提供路由、事实与证据；操作为 `route` / `search` / `read` |
+| **Agent Capability** | `knowledge` | 间接选择 | 提供相对稳定的资料与事实，例如文档库、公共记忆和人工维护的仓库地图 |
 | **Agent Capability** | `skill` | 是 | 提供 SOP、前置条件、允许工具与成功判据；按需加载正文 |
-| **Agent Capability** | `tool` | 是 | 提供确定性动作；V2 只读，V3 具备 Effect 协议后才允许副作用；必须有输入/输出 schema |
+| **Agent Capability** | `tool` | 是 | 提供确定性动作；V0 先有固定的内置 repo Tool，V2 才开放通用只读 Tool 平台，V3 允许受控副作用 |
 | **Agent Capability** | `delegate` | 是，V2 受限开放 | 把边界明确的子目标交给独立执行者；必须定义所有权、预算、工作区与权限上限 |
 | **Extension Contribution** | `channel` / `model.provider` / `hook` / `scheduler` | 否 | 宿主扩展点，由运行时使用，不直接投影给模型 |
 | **Configuration Entity** | `agent` | 否 | 可复用配置与能力策略，不是 Capability、进程或状态所有者 |
 
 `Capability Registry` 只保存 **Agent Capability**；宿主扩展点进入 `Contribution Registry`。二者可以由同一插件 manifest 声明、共享生命周期基础设施，但不得共用模型可见性、选择与评测语义。
 
-V1 的 `repo.route` 是 `host_only` Knowledge：由宿主每个 turn 固定调用一次，不进入模型 `disclosed/selected`，也不计模型 Tool 步。其他 Knowledge 可由宿主检索或被模型间接触发。V2 是否允许模型再次调用 route，要由评测决定。
+V0 的 `repo.search/read` 是 `host:repo` 内置只读 Tool，直接由模型调用，但不依赖 V2 的动态 Registry、插件或通用 Tool 安装能力。V1 的 `repo.route` 是宿主编排：每个新 turn 固定调用一次，不进入模型 `disclosed/selected`，也不计模型 Tool 步。详细边界见 [仓库工具与检索索引](./agent-retrieval.md)。
 
 ### CapabilityDefinition：能力的完整定义
 
@@ -63,7 +63,7 @@ Skill 声明的 `allowed_tools` 只允许收窄当前 eligible Tool 集，不能
 |---|---|---|---|
 | **Rule** | 哪些约束始终或在特定目录下适用 | 宿主按 scope 和来源装配进上下文，不产生一次 capability invocation | V0 读取仓库规则；V1 补齐来源、优先级与冲突记录 |
 | **Skill** | 这类任务应按什么步骤完成 | 候选命中后披露正文，可进一步收窄允许使用的 Tool | V2 |
-| **Tool** | 需要执行哪个确定性动作 | 带输入/输出 schema 的一次调用，经过授权、执行和验证 | V2 仅只读；V3 开放受控副作用 |
+| **Tool** | 需要执行哪个确定性动作 | 带输入/输出 schema 的一次调用，经过授权、执行和验证 | V0 固定 repo Tool；V2 通用只读 Tool；V3 开放受控副作用 |
 | **Delegate** | 是否值得把子任务交给独立上下文执行 | 宿主创建 Child Session / Run，完成后只回传结构化结果 | V2 只读同步；V3 再扩展后台执行与 worktree 写隔离 |
 | **Mode** | 当前处于规划、执行还是恢复工作方式 | 映射为 Run 状态与宿主策略，不是持久化状态枚举，也不进入 Capability Registry | 随运行时逐步完善 |
 
@@ -92,7 +92,7 @@ V2 只提供宿主持有的 `delegate.task`，以及 `repo-explorer`、`evidence
 
 ### 每一轮的能力生命周期
 
-Knowledge、Skill、Tool 和 Delegate 都走同一套流程。Delegate 的 Invoked 阶段由宿主创建 Child Session / Run，Verified 阶段校验 ResultEnvelope 和其中的 evidence。这样出了问题时，我们能知道它是在发现、选择、授权、执行还是验证阶段失败：
+Knowledge、Skill、Tool 和 Delegate 最终都走同一套 invocation 记录与验证流程。V0 repo Tool 的 Installed/Eligible/Candidate 是固定宿主配置，不需要动态发现；V2 通用 Registry 才实现完整生命周期。Delegate 的 Invoked 阶段由宿主创建 Child Session / Run，Verified 阶段校验 ResultEnvelope 和其中的 evidence：
 
 1. **Installed**：校验 manifest、版本、来源、契约与平台安全等级；
 2. **Eligible**：全局启用集 ∩ Agent 策略 ∩ provider permissions ∩ Channel scope ∩ Session role ∩ Policy，得到资格集；
@@ -111,9 +111,9 @@ Knowledge、Skill、Tool 和 Delegate 都走同一套流程。Delegate 的 Invok
 
 | 层 | 解决什么体验问题 | 核心机制 | 可验收指标 | 规划 |
 |---|---|---|---|---|
-| ① 检索 | 提升召回、先找对 owner 并控制噪声 | path/exact/FTS search/read；V1 加入 owner registry、宿主 `repo.route` 与 scoped Rule；后续再考虑稠密、融合与重排 | owner 命中率、错误架构进入率、Recall@k、noiseRate、引用可核对率 | V0：search/read + 基础 Rule + 引用；V1：route 与领域路由 |
+| ① 检索 | 提升召回、先找对 owner 并控制噪声 | 内置 Tool 的 path/exact live fallback + 异步 FTS；V1 加 owner registry、宿主 `repo.route` 与 scoped Rule | owner 命中率、错误架构进入率、Recall@k、noiseRate、引用可核对率、索引前可用性 | V0：Tool + 异步索引；V1：route 与领域路由 |
 | ② 上下文 | 保留关键信息并控制上下文成本 | 三层组装 + 大结果 artifact；后续加入结构化压缩、预算提示与 prefix 复用 | artifact 合规率、压缩后成功率、首 token 前本地开销、cache 命中 | V0：三层组装 + artifact；压缩/预算提示后置 |
-| ③ 能力与工具 | 知道有哪些能力、用对工具、按 SOP 做事 | CapabilityDefinition、候选检索、模型投影、defer、`SKILL.md` 分级披露 | 能力选对率、无关能力注入数、SOP 遵循率 | V0：内置 repo.search/read；V2：插件 SPI、Knowledge/Skill/Tool |
+| ③ 能力与工具 | 知道有哪些能力、用对工具、按 SOP 做事 | CapabilityDefinition、候选检索、模型投影、defer、`SKILL.md` 分级披露 | 能力选对率、无关能力注入数、SOP 遵循率 | V0：固定内置 repo Tool；V2：插件 SPI、Knowledge/Skill/通用 Tool |
 | ④ 循环 | 减少无效探索并及时收敛 | Operation 清单 + 执行前门控 + 最小结果验证 + 收敛判据 | 平均步数、token、任务成功率、空转率 | V0：只读最小循环；V1：Claim gate；V2：Inspector 与 checkpoint |
 | ⑤ 记忆沉淀 | 跨会话复用已确认信息 | 最小公共记忆、人工批准、注入回放 | 跨会话复用率、错误记忆注入率、版本可回放 | V3：公共记忆与个人连续性 |
 | ⑥ 委派 | 隔离高噪声探索并让独立验证可复用 | TaskSpec、Child Run、ResultEnvelope、权限求交与父级验收 | 委派收益率、结果采纳率、父上下文节省、重复探索率 | V2：同步只读；V3：后台执行与 worktree 写隔离 |
@@ -145,12 +145,12 @@ Run 状态、历史提交点、取消对账、artifact、owner 路由和 claim/e
 
 Otto 不和通用编码助手比工具数量或界面。它先把仓库知识和工程约定用好：检索结果带可核对引用，能把 `CODEBUDDY.md`、`AGENTS.md` 作为 Rule 按 scope 装配，并把 `SKILL.md` 作为可检索资料或后续 Skill 处理。genie 这类有大量工程文档和约定的仓库正好适合作为测试场景。
 
-实现顺序是：V0 做可信仓库基础，包括内置 `repo.search/read` 的 path/exact/FTS、基础 Rule、5 个 smoke 与 retrieval probes；V1 做领域仓库助手，包括 owner registry、`repo.route`、结构化 Claim gate、15–20 个 incident 与消融；V2 做能力平台，包括插件 SPI、Skill/Tool、checkpoint/Inspector 和同步只读 Delegate；V3 做个人助手，包括公共记忆、Effects、后台 Delegate 与 worktree 写隔离；V4 再做 Room、群聊和外部渠道。稠密检索与重排等优化，等实际数据表明确有收益再做。
+实现顺序是：V0 做可信仓库基础，包括立即可用的内置 `repo.search/read`、后台 FTS、基础 Rule、5 个 smoke 与 retrieval probes；V1 做领域仓库助手，包括 owner registry、宿主 `repo.route`、结构化 Claim gate、15–20 个 incident 与消融；V2 做能力平台，包括插件 SPI、Knowledge/Skill/通用只读 Tool、checkpoint/Inspector 和同步只读 Delegate；V3 做个人助手，包括公共记忆、Effects、后台 Delegate 与 worktree 写隔离；V4 再做 Room、群聊和外部渠道。稠密检索与重排等优化，等实际数据表明确有收益再做。
 
 ### Agent 配置与 Session 的关联
 
 1. Session 创建时绑定不可变的 `agent_id@version`；
-2. V0 Run 开始时只固化最小运行上下文：Agent / 模型 / 提示版本、repo generation、Rule 策略和实际 invocation；V2 起再计算完整 `capability_snapshot`，包括 eligible/disclosed/selected、定义版本、provider、tool schema hash 和有效策略；
+2. V0 Run 开始时只固化最小运行上下文：Agent / 模型 / 提示版本、repo readiness、可选 generation、Rule 策略和实际 invocation；V2 起再计算完整 `capability_snapshot`，包括 eligible/disclosed/selected、定义版本、provider、tool schema hash 和有效策略；
 3. 运行中的 Registry、Agent 配置或 policy 变化不影响当前 Run；
 4. 恢复 Session 默认继续使用原 Agent 版本；升级必须显式执行 `migrate`，并记录旧新版本；
 5. 同一 Session 仍为单写者；Room 通过 branch/snapshot 使用它，不复制可写状态。

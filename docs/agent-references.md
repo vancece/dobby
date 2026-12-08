@@ -22,10 +22,10 @@
 
 | 来源 | 借鉴 | 落到本设计 |
 |---|---|---|
-| Goose | `ExtensionConfig` 三型、`GooseMode` 三种模式、`PermissionLevel` 三级、SQLite 会话、MCP + ACP 双协议边界、turn-budget | 插件分类章、`spi/`、策略门 |
-| OpenHarness | `engine/` 最小循环（PreToolUse Hook → input validation → normalized permission → Execute → PostToolUse Hook）、`BaseChannel` + `MessageBus` + `session_key`、`swarm/` 的 mailbox / permission_sync(leader↔worker 审批) / worktree、`plugin.json` 清单 | 插件分类章、`modules/room`、V4 群聊 |
+| Goose | `ExtensionConfig` 三型、SQLite 会话、MCP + ACP；仓库探索使用 tree → shell `rg` → `cat/sed`，并按需用 tree-sitter analyze，不等待或持久化全仓索引 | 插件分类、策略门、repo Tool 无索引基线 |
+| OpenHarness | `grep/glob/read_file/bash` 结构化工具；`rg` 优先、Python fallback；最小循环、MessageBus、swarm/worktree | repo Tool 降级、插件分类、`modules/room` |
 | VSCode | Contribution Points、Activation Events、`activate/deactivate`、Extension Host 独立进程隔离 | 插件分类章对照表、`spi/plugin.schema.json` |
-| Cursor | Rules / Skills / Tools / Subagents / Modes 职责分离；Subagent 独立上下文、结构化回传；worktree 隔离并行写入；审批与 sandbox 分层 | 能力分类、V2 `delegate.task`、V3 worktree、`policy/` 两份 yaml |
+| Cursor | Rules / Skills / Tools / Subagents / Modes 职责分离；仓库通过 Search/Read Tool 按需访问；Instant Grep 本地增量索引只做加速并可退回普通搜索 | repo Tool 与异步索引、V2 `delegate.task`、V3 worktree |
 | Agent Skills | `SKILL.md` 渐进式披露（元数据约 100 token / 正文 < 5000 token / 资源按需） | `skill` Capability；provider 可随插件分发 |
 | MCP | Resources / Prompts / Tools 职责分离；Tool 输入输出 schema 与行为 annotations | Knowledge / Skill / Tool 能力本体与调用契约；annotations 不作安全依据 |
 | OpenAI Agents SDK | tools / handoffs / guardrails / trace / eval 闭环；审批作为 paused run 恢复 | invocation、Delegate、Inspector、Run trace 与评测门 |
@@ -35,7 +35,7 @@
 | Goose `oi-kit-context-management` + OpenHarness microcompact | Goose 提供结构化摘要；渐进丢弃旧 tool response 主要来自 OpenHarness microcompact | `core/context.go` 三层上下文 |
 | hyper-mcp / OpenCrust | WASM 插件热插拔与沙箱 | `wasm` 运行形态（后期） |
 
-Cursor 相关判断以官方文档为准：[Subagents](https://docs.grok.com/build/agents-window/subagents.md)、[Rules](https://docs.grok.com/build/agents-window/rules.md)、[Skills](https://docs.grok.com/build/agents-window/skills.md)、[Run Modes](https://docs.grok.com/build/agents-window/agent/security/run-modes.md) 和 [Worktrees](https://docs.grok.com/build/agents-window/configuration/worktrees.md)。Otto 借鉴的是职责和隔离模型，不假定 Cursor 的私有后端实现。
+Cursor 相关判断以官方文档为准：[Search / Instant Grep](https://cursor.com/docs/agent/tools/search)、[Agent overview](https://cursor.com/docs/agent/overview)、[Subagents](https://cursor.com/docs/agent/subagents)、[Rules](https://cursor.com/docs/context/rules) 和 [Worktrees](https://cursor.com/docs/configuration/worktrees)。Otto 只采用公开的职责、工具和增量模型，不用旧的远端 embedding 方案推断当前实现。
 
 ### C. 明确不采用的部分
 
@@ -51,7 +51,7 @@ V0 只加入可信运行和基础仓库检索。V1 建领域路由与评测优�
 |---|---|---|
 | **V0 可信仓库基础** | 最小只读 Run 状态机、attempt owner、历史唯一提交点与取消对账 | `core/loop.go` + `core/run.go` |
 | | 本地 CLI 入口 + Session 映射 | `channels/cli` / message schema |
-| | `repo.search/read` + 基础 Rule + path/exact/FTS + artifact | 进程内 repo provider + `core/artifact.go` |
+| | 内置 `repo.search/read` Tool + 无索引 fallback + 后台 FTS + artifact | [agent-retrieval.md](./agent-retrieval.md) + 进程内 repo provider |
 | **V1 领域仓库助手** | `repo.route`、owner registry、结构化 Claim gate、incident suite、领域配置消融 | 进程内 repo provider + `eval/` |
 | **V2 能力平台** | Operation / Step、Inspector 四态、stdio 插件、结构化权限、Skill/Tool、同步只读 Delegate | `core/` + `spi/` |
 | **V3 个人助手** | 公共记忆 scope / 溯源 / 版本 / supersede / revoke；受控后台 Delegate 与 worktree | `modules/memory` + `core/delegate.go` |
