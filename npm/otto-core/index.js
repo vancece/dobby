@@ -4,7 +4,7 @@
  * exports project metadata only.
  * See https://github.com/vancece/otto for the implementation.
  */
-export const name = '@workly-labs/otto-core';
+export const name = '@otto-agent/otto-core';
 export const version = '0.0.1';
 export const repository = 'https://github.com/vancece/otto';
 export const status = 'name-reservation';
