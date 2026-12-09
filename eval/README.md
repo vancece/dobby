@@ -66,3 +66,20 @@ go build -o /tmp/otto-probe ./tools/probe
 
 后续候选：限制索引文本类型与单文件大小、分片/分批 generation、把 `normalized_identifiers` 移出 FTS5 主表、或评估其它纯 Go 索引后端。
 
+## V0 性能基线（E 段，2026-12-09 首次实测）
+
+命令：`go run ./cmd/otto-bench --repo <repo> --samples 10 [--with-index] --out eval/results/bench.json`。
+口径：macOS / Go 1.26.1 / genie 固定仓库；时间为进程内实测毫秒数，RSS 用 `getrusage` 的 `ru_maxrss`（峰值，非瞬时占用）。
+
+| 项 | 实测 |
+|---|---|
+| root 校验 → `ready_degraded` | 573.9 ms |
+| degraded `path` p50 / p95 | 2.7 / 16134.6 ms（p95 含首次路径缓存构建） |
+| degraded `exact` p50 / p95 | 2000.7 / 2002.8 ms（命中 2s 有界 deadline） |
+| degraded `fts` | ~0 ms（`coverage=unavailable`，不执行） |
+| 上下文组装 p50 / p95 | 1.4 / 1.6 ms |
+| 空闲 → 稳态 RSS（峰值） | 见 bench JSON（口径同上） |
+| 首次 FTS 建库（4000 文件预算） | 249.1 s，来自 `otto-eval` 日志 |
+| 增量建库 | 见 `--with-index` 报告 |
+
+首次实测不做门槛冻结；`agentd` 产物体积与常驻进程数在发布打包时补测。注意与评测任务并发时 p95 会偏高，正式基线应单独运行。
