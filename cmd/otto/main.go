@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -42,10 +43,18 @@ func main() {
 		}
 		fmt.Println(call(client, base, string(token), "GET", "/sessions/"+args[1]+"/messages", nil))
 	case "ask":
+		stream := len(args) > 1 && args[1] == "--stream"
+		if stream {
+			args = append(args[:1], args[2:]...)
+		}
 		if len(args) < 3 {
-			fail("usage: otto ask <session_id> <question...>")
+			fail("usage: otto ask [--stream] <session_id> <question...>")
 		}
 		q := strings.Join(args[2:], " ")
+		if stream {
+			streamAsk(client, base, string(token), args[1], q)
+			return
+		}
 		reqID := fmt.Sprintf("cli-%d", time.Now().UnixNano())
 		out := call(client, base, string(token), "POST", "/sessions/"+args[1]+"/runs",
 			map[string]string{"content": q, "client_request_id": reqID})
@@ -108,4 +117,53 @@ func fail(format string, a ...any) {
 func usage() {
 	fmt.Println("usage: otto sessions | new | messages <session_id> | ask <session_id> <question> | run <run_id>")
 	os.Exit(1)
+}
+
+func streamAsk(c *http.Client, base, token, sessionID, q string) {
+	body, _ := json.Marshal(map[string]string{"content": q,
+		"client_request_id": fmt.Sprintf("cli-stream-%d", time.Now().UnixNano())})
+	req, err := http.NewRequest("POST", base+"/sessions/"+sessionID+"/runs", bytes.NewReader(body))
+	if err != nil {
+		fail("%v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(token))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err := c.Do(req)
+	if err != nil {
+		fail("%v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		b, _ := io.ReadAll(resp.Body)
+		fail("http %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+	}
+	scanner := bufio.NewScanner(resp.Body)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		var ev struct {
+			Event   string `json:"event"`
+			Payload struct {
+				Delta  string `json:"delta"`
+				Status string `json:"status"`
+				Error  string `json:"error"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(line, "data:"))), &ev) != nil {
+			continue
+		}
+		switch ev.Event {
+		case "token.delta":
+			fmt.Print(ev.Payload.Delta)
+		case "run.status":
+			fmt.Fprintf(os.Stderr, "\n[status %s]\n", ev.Payload.Status)
+		case "error":
+			fail("stream error: %s", ev.Payload.Error)
+		case "final":
+			fmt.Println()
+		}
+	}
 }

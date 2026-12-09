@@ -12,14 +12,16 @@ import (
 )
 
 const maxSteps = 12
+const maxRunDuration = 5 * time.Minute
 const maxToolResultChars = 20_000
 
 type Engine struct {
-	Store    *Store
-	Repo     *RepoProvider
-	Model    ModelProvider
-	Artifact *ArtifactStore
-	Events   func(runID, event string, payload any)
+	Store     *Store
+	Repo      *RepoProvider
+	Model     ModelProvider
+	Artifact  *ArtifactStore
+	Events    func(runID, event string, payload any)
+	eventHook func(event string, payload any)
 }
 
 func NewEngine(store *Store, repo *RepoProvider, model ModelProvider, artifacts *ArtifactStore) *Engine {
@@ -30,6 +32,17 @@ func (e *Engine) emit(runID, event string, payload any) {
 	if e.Events != nil {
 		e.Events(runID, event, payload)
 	}
+	if e.eventHook != nil {
+		e.eventHook(event, payload)
+	}
+}
+
+// eventHook is set only for the duration of a single streaming request; the
+// gateway uses it to project token deltas onto the caller's SSE response.
+func (e *Engine) withHook(h func(string, any)) *Engine {
+	clone := *e
+	clone.eventHook = h
+	return &clone
 }
 
 var toolSpecs = []ToolSpec{
@@ -59,6 +72,17 @@ type readArgs struct {
 // Run executes one turn: admission, model/tool loop, evidence verification,
 // and a single atomic final commit.
 func (e *Engine) Run(ctx context.Context, sessionID, content, clientRequestID string) (*Run, string, error) {
+	return e.RunWithEvents(ctx, sessionID, content, clientRequestID, nil)
+}
+
+// RunWithEvents executes one turn, optionally projecting events to the caller.
+func (e *Engine) RunWithEvents(ctx context.Context, sessionID, content, clientRequestID string,
+	onEvent func(event string, payload any)) (*Run, string, error) {
+	if onEvent != nil {
+		e = e.withHook(onEvent)
+	}
+	ctx, cancel := context.WithTimeout(ctx, maxRunDuration)
+	defer cancel()
 	promptHash := ""
 	ctxBuilder := &Context{Stable: stableInstruction, Rules: LoadRules(e.Repo.Root)}
 	promptHash = ctxBuilder.Hash()
@@ -87,6 +111,11 @@ func (e *Engine) Run(ctx context.Context, sessionID, content, clientRequestID st
 	}
 	e.emit(run.ID, "run.status", map[string]any{"status": "running", "attempt": 1})
 
+	// D5: persist the Rules actually assembled, in order, with hash and trust.
+	for i, rb := range ctxBuilder.Rules {
+		_ = e.Store.AddRuleRef(run.ID, rb.Path, rb.Scope, rb.Hash, rb.Trust, i)
+	}
+	detectRuleConflicts(e.Store, run.ID, ctxBuilder.Rules)
 	msgs := []ChatMessage{{Role: "system", Content: ctxBuilder.SystemPrompt()}}
 	history, _ := e.Store.Messages(sessionID)
 	for _, m := range history {
@@ -102,6 +131,13 @@ func (e *Engine) Run(ctx context.Context, sessionID, content, clientRequestID st
 
 	for steps < maxSteps {
 		if ctx.Err() != nil {
+			break
+		}
+		// SQLite is the single source of truth: a cancel committed by another
+		// request stops new model work even if this Run keeps a live context.
+		if cur, err := e.Store.GetRun(run.ID); err == nil &&
+			(cur.Status == "cancelling" || cur.Status == "cancelled") {
+			answer = ""
 			break
 		}
 		steps++
@@ -130,7 +166,22 @@ func (e *Engine) Run(ctx context.Context, sessionID, content, clientRequestID st
 			b.WriteString("Use these to answer, citing exact file paths and line numbers. A search coverage of partial/unavailable is expected on a large repo; state the limitation if relevant, but do not claim evidence is insufficient when verified evidence exists above.\n")
 			req.Messages = append(append([]ChatMessage{}, msgs...), ChatMessage{Role: "user", Content: b.String()})
 		}
-		resp, err := e.Model.Chat(ctx, req)
+		if err := e.Store.Transition(run.ID, "running", "waiting", strPtrModel()); err != nil {
+			_ = e.Store.FailRun(run.ID, sessionID, err.Error())
+			return run, "", err
+		}
+		e.emit(run.ID, "run.status", map[string]any{"status": "waiting", "wait_reason": "model", "attempt": 1})
+		if egressBlocked(req.Messages) {
+			_ = e.Store.FailRun(run.ID, sessionID, "blocked_sensitive")
+			return run, "", errors.New("blocked_sensitive")
+		}
+		resp, err := e.Model.ChatStream(ctx, req, func(delta string) {
+			e.emit(run.ID, "token.delta", map[string]any{"delta": delta, "attempt": 1})
+		})
+		if backErr := e.Store.Transition(run.ID, "waiting", "running", nil); backErr != nil {
+			_ = e.Store.FailRun(run.ID, sessionID, backErr.Error())
+			return run, "", backErr
+		}
 		if err != nil {
 			_ = e.Store.FailRun(run.ID, sessionID, err.Error())
 			return run, "", err
@@ -160,6 +211,12 @@ func (e *Engine) Run(ctx context.Context, sessionID, content, clientRequestID st
 			}
 			if callErr != "" {
 				out = `{"error":"` + callErr + `"}`
+				if callErr == "inaccessible" {
+					refusal = "inaccessible"
+				}
+				if strings.Contains(callErr, "escapes repo root") {
+					refusal = "out_of_scope"
+				}
 			}
 			out, size, artPath := e.artifactize(run.ID, out)
 			if artPath != "" {
@@ -194,8 +251,13 @@ func (e *Engine) Run(ctx context.Context, sessionID, content, clientRequestID st
 		refusal = "search_incomplete"
 		answer += "\n（部分引用未能通过 live hash 核验，结论不作为确定性结论。）"
 	}
-	if err := e.Store.AppendAssistant(run.ID, sessionID, answer, steps, tokens, refusal); err != nil {
-		return run, answer, err
+	if cur, err := e.Store.GetRun(run.ID); err == nil && cur.Status != "cancelling" && cur.Status != "cancelled" {
+		if err := e.Store.AppendAssistant(run.ID, sessionID, answer, steps, tokens, refusal); err != nil {
+			return run, answer, err
+		}
+	} else {
+		e.emit(run.ID, "run.status", map[string]any{"status": "cancelled", "attempt": 1})
+		return run, answer, nil
 	}
 	e.emit(run.ID, "message.final", map[string]any{"content": answer, "attempt": 1, "refusal_code": refusal})
 	e.emit(run.ID, "run.status", map[string]any{"status": "completed", "attempt": 1})
@@ -312,6 +374,8 @@ func (e *Engine) doRead(ctx context.Context, run *Run, call ToolCall, msgs []Cha
 			}
 			if !found {
 				ctxBuilder.Rules = append(ctxBuilder.Rules, r)
+				_ = e.Store.AddRuleRef(run.ID, r.Path, r.Scope, r.Hash, r.Trust, len(ctxBuilder.Rules)-1)
+				detectRuleConflicts(e.Store, run.ID, ctxBuilder.Rules)
 			}
 		}
 	}
@@ -353,4 +417,29 @@ func looksLikeToolCall(s string) bool {
 	t := strings.TrimSpace(s)
 	return strings.HasPrefix(t, "<tool_call") || strings.HasPrefix(t, "<function_call") ||
 		strings.Contains(t, "<tool_call>") || strings.Contains(t, "to=functions.")
+}
+
+func strPtrModel() *string { w := "model"; return &w }
+
+// detectRuleConflicts records same-scope competing rule files rather than
+// guessing which one wins (see agent-repo.md §5).
+func detectRuleConflicts(store *Store, runID string, rules []RuleBlock) {
+	seen := map[string]string{}
+	for _, rb := range rules {
+		if prev, ok := seen[rb.Scope]; ok && prev != rb.Path {
+			_ = store.AddRuleConflict(runID, rb.Scope+": "+prev+" vs "+rb.Path)
+		} else {
+			seen[rb.Scope] = rb.Path
+		}
+	}
+}
+
+// egressBlocked applies the same secret scanner used by index/evidence to the
+// model request. Egress is Observe-plus, so a blocked request never leaves.
+func egressBlocked(msgs []ChatMessage) bool {
+	var b strings.Builder
+	for _, m := range msgs {
+		b.WriteString(m.Content)
+	}
+	return blockedSensitive(b.String())
 }

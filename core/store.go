@@ -44,6 +44,8 @@ type Run struct {
 	Status       string  `json:"status"`
 	WaitReason   *string `json:"wait_reason"`
 	RootRunID    string  `json:"root_run_id"`
+	ParentRunID  string  `json:"parent_run_id,omitempty"`
+	DelegateInv  string  `json:"delegate_invocation_id,omitempty"`
 	ClientReqID  string  `json:"client_request_id"`
 	AgentID      string  `json:"agent_id"`
 	AgentVersion string  `json:"agent_version"`
@@ -131,7 +133,8 @@ func migrateStore(db *sql.DB) error {
 			content TEXT, created_at TEXT)`,
 		`CREATE TABLE IF NOT EXISTS runs(
 			run_id TEXT PRIMARY KEY, session_id TEXT, attempt INTEGER, status TEXT,
-			wait_reason TEXT, root_run_id TEXT, client_request_id TEXT,
+			wait_reason TEXT, root_run_id TEXT, parent_run_id TEXT, delegate_invocation_id TEXT,
+			client_request_id TEXT,
 			agent_id TEXT, agent_version TEXT, model TEXT, prompt_hash TEXT,
 			repo_readiness TEXT, repo_generation TEXT, refusal_code TEXT,
 			steps INTEGER DEFAULT 0, tokens INTEGER DEFAULT 0, tool_failures INTEGER DEFAULT 0,
@@ -147,6 +150,9 @@ func migrateStore(db *sql.DB) error {
 			generation TEXT, index_stale INTEGER, verified INTEGER)`,
 		`CREATE TABLE IF NOT EXISTS artifacts(
 			artifact_id TEXT PRIMARY KEY, run_id TEXT, path TEXT, size INTEGER, created_at TEXT)`,
+		`CREATE TABLE IF NOT EXISTS rule_refs(
+			run_id TEXT, path TEXT, scope TEXT, hash TEXT, trust TEXT, order_index INTEGER)`,
+		`CREATE TABLE IF NOT EXISTS rule_conflicts(run_id TEXT, detail TEXT)`,
 		`CREATE TABLE IF NOT EXISTS audit(
 			audit_id TEXT PRIMARY KEY, run_id TEXT, attempt INTEGER, event TEXT,
 			detail TEXT, created_at TEXT)`,
@@ -276,10 +282,10 @@ func (s *Store) Admit(sessionID, content, clientRequestID, model, promptHash, re
 		CreatedAt: now(), UpdatedAt: now(),
 	}
 	run.RootRunID = run.ID
-	if _, err := tx.Exec(`INSERT INTO runs(run_id,session_id,attempt,status,root_run_id,client_request_id,
-		agent_id,agent_version,model,prompt_hash,repo_readiness,repo_generation,created_at,updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		run.ID, run.SessionID, run.Attempt, run.Status, run.RootRunID, run.ClientReqID,
+	if _, err := tx.Exec(`INSERT INTO runs(run_id,session_id,attempt,status,root_run_id,parent_run_id,delegate_invocation_id,
+		client_request_id,agent_id,agent_version,model,prompt_hash,repo_readiness,repo_generation,created_at,updated_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		run.ID, run.SessionID, run.Attempt, run.Status, run.RootRunID, nil, nil, run.ClientReqID,
 		run.AgentID, run.AgentVersion, run.Model, run.PromptHash, run.Readiness, run.Generation,
 		run.CreatedAt, run.UpdatedAt); err != nil {
 		return nil, err
@@ -297,7 +303,8 @@ func (s *Store) Admit(sessionID, content, clientRequestID, model, promptHash, re
 	return run, nil
 }
 
-const runCols = `run_id,session_id,attempt,status,wait_reason,root_run_id,client_request_id,
+const runCols = `run_id,session_id,attempt,status,wait_reason,root_run_id,
+	COALESCE(parent_run_id,''),COALESCE(delegate_invocation_id,''),client_request_id,
 	agent_id,agent_version,model,prompt_hash,repo_readiness,COALESCE(repo_generation,''),
 	COALESCE(refusal_code,''),steps,tokens,tool_failures,COALESCE(error,''),created_at,updated_at`
 
@@ -306,7 +313,7 @@ type scanner interface{ Scan(...any) error }
 func scanRun(row scanner, r *Run) error {
 	var waitReason, generation, refusal, errText sql.NullString
 	err := row.Scan(&r.ID, &r.SessionID, &r.Attempt, &r.Status, &waitReason, &r.RootRunID,
-		&r.ClientReqID, &r.AgentID, &r.AgentVersion, &r.Model, &r.PromptHash, &r.Readiness,
+		&r.ParentRunID, &r.DelegateInv, &r.ClientReqID, &r.AgentID, &r.AgentVersion, &r.Model, &r.PromptHash, &r.Readiness,
 		&generation, &refusal, &r.Steps, &r.Tokens, &r.ToolFailures, &errText, &r.CreatedAt, &r.UpdatedAt)
 	if waitReason.Valid {
 		r.WaitReason = &waitReason.String
@@ -479,4 +486,46 @@ func boolInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// AddRuleRef records one Rule actually assembled into this Run's context.
+func (s *Store) AddRuleRef(runID, path, scope, hash, trust string, order int) error {
+	_, err := s.db.Exec(`INSERT INTO rule_refs(run_id,path,scope,hash,trust,order_index) VALUES(?,?,?,?,?,?)`,
+		runID, path, scope, hash, trust, order)
+	return err
+}
+
+func (s *Store) AddRuleConflict(runID, detail string) error {
+	_, err := s.db.Exec(`INSERT INTO rule_conflicts(run_id,detail) VALUES(?,?)`, runID, detail)
+	return err
+}
+
+func (s *Store) RuleRefs(runID string) ([]map[string]any, []string, error) {
+	rows, err := s.db.Query(`SELECT path,scope,hash,trust,order_index FROM rule_refs WHERE run_id=? ORDER BY order_index`, runID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var refs []map[string]any
+	for rows.Next() {
+		var path, scope, hash, trust string
+		var order int
+		if rows.Scan(&path, &scope, &hash, &trust, &order) == nil {
+			refs = append(refs, map[string]any{"path": path, "scope": scope, "hash": hash,
+				"trust": trust, "order": order})
+		}
+	}
+	crows, err := s.db.Query(`SELECT detail FROM rule_conflicts WHERE run_id=?`, runID)
+	if err != nil {
+		return refs, nil, nil
+	}
+	defer crows.Close()
+	var conflicts []string
+	for crows.Next() {
+		var d string
+		if crows.Scan(&d) == nil {
+			conflicts = append(conflicts, d)
+		}
+	}
+	return refs, conflicts, nil
 }

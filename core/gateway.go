@@ -157,6 +157,10 @@ func (g *Gateway) sessionSub(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]string{"error": "content and client_request_id required"})
 			return
 		}
+		if strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+			g.streamRun(w, r, id, body.Content, body.ClientRequestID)
+			return
+		}
 		run, answer, err := g.Engine.Run(r.Context(), id, body.Content, body.ClientRequestID)
 		if err == ErrSessionBusy {
 			writeJSON(w, 409, map[string]string{"error": "session_busy"})
@@ -193,6 +197,10 @@ func (g *Gateway) runSub(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(parts) == 2 && parts[1] == "events" && r.Method == http.MethodGet {
 		g.sse(w, r, id)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "cancel" && r.Method == http.MethodPost {
+		g.cancel(w, id)
 		return
 	}
 	http.NotFound(w, r)
@@ -253,4 +261,52 @@ func (g *Gateway) sse(w http.ResponseWriter, r *http.Request, runID string) {
 			flusher.Flush()
 		}
 	}
+}
+
+// streamRun projects token deltas and final state onto the caller's SSE stream
+// while the Run executes. The JSON contract stays unchanged for other clients.
+func (g *Gateway) streamRun(w http.ResponseWriter, r *http.Request, sessionID, content, clientRequestID string) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "sse unavailable", 500)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	emit := func(event string, payload any) {
+		b, _ := json.Marshal(map[string]any{"event": event, "attempt": 1, "payload": payload})
+		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
+		flusher.Flush()
+	}
+	_, answer, err := g.Engine.RunWithEvents(r.Context(), sessionID, content, clientRequestID, emit)
+	if err == ErrSessionBusy {
+		emit("error", map[string]string{"error": "session_busy"})
+		return
+	}
+	if err != nil {
+		emit("error", map[string]string{"error": err.Error()})
+		return
+	}
+	emit("final", map[string]any{"answer": answer, "readiness": g.Engine.Repo.Readiness()})
+}
+
+func (g *Gateway) cancel(w http.ResponseWriter, runID string) {
+	run, err := g.Engine.Store.GetRun(runID)
+	if err != nil {
+		http.Error(w, "not found", 404)
+		return
+	}
+	terminal := map[string]bool{"completed": true, "failed": true, "cancelled": true}
+	if terminal[run.Status] {
+		_ = g.Engine.Store.Audit(runID, run.Attempt, "cancel_noop", run.Status)
+		writeJSON(w, 200, map[string]any{"run_id": runID, "status": run.Status, "noop": true})
+		return
+	}
+	// converged CAS: running/waiting -> cancelling -> cancelled
+	_ = g.Engine.Store.Transition(runID, run.Status, "cancelling", nil)
+	_ = g.Engine.Store.Transition(runID, "cancelling", "cancelled", nil)
+	_, _ = g.Engine.Store.DB().Exec(`UPDATE sessions SET active_run_id=NULL, active_attempt=0 WHERE active_run_id=?`, runID)
+	_ = g.Engine.Store.Audit(runID, run.Attempt, "cancel", run.Status)
+	g.broadcast(runID, "run.status", map[string]any{"status": "cancelled", "attempt": 1})
+	writeJSON(w, 200, map[string]any{"run_id": runID, "status": "cancelled", "noop": false})
 }
