@@ -95,14 +95,20 @@ type ReadResponse struct {
 
 // RepoProvider owns its index store and the live fallback scan.
 type RepoProvider struct {
-	Root       string
-	Name       string
-	db         *sql.DB
-	mu         sync.RWMutex
-	readiness  Readiness
-	generation string
-	lastError  string
-	buildOnce  sync.Once
+	Root               string
+	Name               string
+	db                 *sql.DB
+	mu                 sync.RWMutex
+	readiness          Readiness
+	generation         string
+	lastError          string
+	buildOnce          sync.Once
+	maxIndexFiles      int
+	indexBudgetHit     bool
+	indexTotalFiles    int
+	indexSelectedFiles int
+	pathCache          []string
+	pathCacheOnce      sync.Once
 }
 
 var defaultDeny = []string{
@@ -124,8 +130,10 @@ var sensitivePatterns = []*regexp.Regexp{
 
 const (
 	maxFileBytes      = 512 * 1024
-	defaultScanFiles  = 2000
-	defaultDeadlineMs = 400
+	defaultScanFiles  = 20000
+	maxScanCandidates = 20000
+	defaultDeadlineMs = 2000
+	defaultIndexFiles = 4000
 )
 
 // OpenRepo validates root and policy, then immediately enters ready_degraded.
@@ -158,6 +166,16 @@ func OpenRepo(root, name, indexPath string) (*RepoProvider, error) {
 		var n int
 		if err := db.QueryRow(`SELECT count(*) FROM fts_content`).Scan(&n); err == nil && n > 0 {
 			r.readiness = ReadinessIndexed
+			for k, dst := range map[string]*int{"index_total_files": &r.indexTotalFiles, "index_selected_files": &r.indexSelectedFiles} {
+				var v string
+				if db.QueryRow(`SELECT value FROM meta WHERE key=?`, k).Scan(&v) == nil {
+					fmt.Sscanf(v, "%d", dst)
+				}
+			}
+			var bh string
+			if db.QueryRow(`SELECT value FROM meta WHERE key='index_budget_hit'`).Scan(&bh) == nil {
+				r.indexBudgetHit = bh == "true"
+			}
 		}
 	}
 	return r, nil
@@ -207,11 +225,17 @@ func (r *RepoProvider) IndexAsync() {
 	})
 }
 
-// Index performs an incremental content-hash build and commits a new generation.
+// Index performs an incremental content-hash build over a value-ordered,
+// bounded set of files. A large repository never blocks the first answer and
+// the uncovered part is reported honestly through coverage metadata.
 func (r *RepoProvider) Index(ctx context.Context) error {
 	r.mu.RLock()
 	cur := r.generation
+	budget := r.maxIndexFiles
 	r.mu.RUnlock()
+	if budget <= 0 {
+		budget = defaultIndexFiles
+	}
 	next := "repo-index:1"
 	if cur != "" {
 		var n int
@@ -228,37 +252,77 @@ func (r *RepoProvider) Index(ctx context.Context) error {
 		}
 		rows.Close()
 	}
+	type cand struct {
+		path string
+		prio int
+	}
+	var cands []cand
+	err = filepath.Walk(r.Root, func(p string, info os.FileInfo, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil || info == nil {
+			return nil
+		}
+		rel, err := filepath.Rel(r.Root, p)
+		if err != nil {
+			return nil
+		}
+		if info.IsDir() {
+			if rel != "." && denied(rel) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if info.Size() > maxFileBytes || info.Size() == 0 {
+			return nil
+		}
+		if denied(rel) || !textExt[strings.ToLower(filepath.Ext(rel))] {
+			return nil
+		}
+		cands = append(cands, cand{rel, priority(rel)})
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	sort.SliceStable(cands, func(i, j int) bool {
+		if cands[i].prio != cands[j].prio {
+			return cands[i].prio < cands[j].prio
+		}
+		return cands[i].path < cands[j].path
+	})
+	budgetHit := len(cands) > budget
+	selected := cands
+	if budgetHit {
+		selected = cands[:budget]
+	}
+
 	seen := map[string]bool{}
 	tx, err := r.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	err = filepath.Walk(r.Root, func(p string, info os.FileInfo, err error) error {
+	written := 0
+	for _, c := range selected {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err != nil || info == nil || info.IsDir() || info.Size() > maxFileBytes || info.Size() == 0 {
-			return nil
-		}
-		rel, err := filepath.Rel(r.Root, p)
-		if err != nil || denied(rel) || !textExt[strings.ToLower(filepath.Ext(rel))] {
-			return nil
-		}
-		b, err := os.ReadFile(p)
+		b, err := os.ReadFile(filepath.Join(r.Root, c.path))
 		if err != nil || blockedSensitive(string(b)) {
-			return nil
+			continue
 		}
-		seen[rel] = true
+		seen[c.path] = true
 		sum := sha256.Sum256(b)
 		hash := "sha256:" + hex.EncodeToString(sum[:8])
-		if existing[rel] == hash {
-			return nil
+		if existing[c.path] == hash {
+			continue
 		}
-		return upsertFileTx(tx, rel, hash, len(b), next, string(b))
-	})
-	if err != nil {
-		return err
+		if err := upsertFileTx(tx, c.path, hash, len(b), next, string(b)); err != nil {
+			return err
+		}
+		written++
 	}
 	for p := range existing {
 		if !seen[p] {
@@ -270,8 +334,15 @@ func (r *RepoProvider) Index(ctx context.Context) error {
 			}
 		}
 	}
-	if _, err := tx.Exec(`INSERT INTO meta(key,value) VALUES('generation',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, next); err != nil {
-		return err
+	for k, v := range map[string]string{
+		"generation": next, "index_total_files": fmt.Sprint(len(cands)),
+		"index_selected_files": fmt.Sprint(len(selected)),
+		"index_budget_hit":     fmt.Sprint(budgetHit),
+		"index_written_files":  fmt.Sprint(written),
+	} {
+		if _, err := tx.Exec(`INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, k, v); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return err
@@ -280,8 +351,17 @@ func (r *RepoProvider) Index(ctx context.Context) error {
 	r.generation = next
 	r.readiness = ReadinessIndexed
 	r.lastError = ""
+	r.indexBudgetHit = budgetHit
+	r.indexTotalFiles, r.indexSelectedFiles = len(cands), len(selected)
 	r.mu.Unlock()
 	return nil
+}
+
+// IndexStats reports the bounded-index scope for coverage reporting.
+func (r *RepoProvider) IndexStats() (total, selected int, budgetHit bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.indexTotalFiles, r.indexSelectedFiles, r.indexBudgetHit
 }
 
 func upsertFileTx(tx *sql.Tx, rel, hash string, size int, gen, content string) error {
@@ -529,10 +609,16 @@ func (r *RepoProvider) ftsMode(ctx context.Context, req SearchRequest, gen strin
 			top["fts"] = score
 		}
 	}
-	res.ScannedFiles = len(res.Hits)
-	res.CandidateFiles = len(res.Hits)
-	res.Coverage = "complete"
-	res.CoverageReason = nil
+	total, selected, hit := r.IndexStats()
+	res.ScannedFiles = selected
+	res.CandidateFiles = total
+	if hit {
+		res.Coverage, res.CoverageReason = "partial", reason("scan_limit")
+		res.LimitHit = true
+		res.UncoveredScope = []string{"<repo_root:unindexed_files>"}
+	} else {
+		res.Coverage, res.CoverageReason = "complete", nil
+	}
 	// relevance floor within this match_kind
 	floored := res.Hits[:0]
 	for _, h := range res.Hits {
@@ -542,6 +628,50 @@ func (r *RepoProvider) ftsMode(ctx context.Context, req SearchRequest, gen strin
 	}
 	res.Hits = floored
 	return res
+}
+
+// collectPaths caches the value-ordered path list once; metadata generation
+// is cheap and every probe should not re-walk a large tree.
+func (r *RepoProvider) collectPaths() []string {
+	r.pathCacheOnce.Do(func() {
+		var cands []struct {
+			path string
+			prio int
+		}
+		_ = filepath.Walk(r.Root, func(p string, info os.FileInfo, err error) error {
+			if err != nil || info == nil {
+				return nil
+			}
+			rel, err := filepath.Rel(r.Root, p)
+			if err != nil {
+				return nil
+			}
+			if info.IsDir() {
+				if rel != "." && denied(rel) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if denied(rel) || !textExt[strings.ToLower(filepath.Ext(rel))] {
+				return nil
+			}
+			cands = append(cands, struct {
+				path string
+				prio int
+			}{rel, priority(rel)})
+			return nil
+		})
+		sort.SliceStable(cands, func(i, j int) bool {
+			if cands[i].prio != cands[j].prio {
+				return cands[i].prio < cands[j].prio
+			}
+			return cands[i].path < cands[j].path
+		})
+		for _, c := range cands {
+			r.pathCache = append(r.pathCache, c.path)
+		}
+	})
+	return r.pathCache
 }
 
 // liveMode walks the working tree with bounded cost. It is the degraded-mode
@@ -561,39 +691,35 @@ func (r *RepoProvider) liveMode(ctx context.Context, req SearchRequest, mode, ge
 	}
 	var cands []cand
 	limitHit, deadlineHit := false, false
-	_ = filepath.Walk(r.Root, func(p string, info os.FileInfo, err error) error {
-		if err != nil || info == nil || info.IsDir() {
-			return nil
-		}
-		if time.Now().After(deadline) {
-			deadlineHit = true
-			return filepath.SkipAll
-		}
-		rel, err := filepath.Rel(r.Root, p)
-		if err != nil || denied(rel) || !textExt[strings.ToLower(filepath.Ext(rel))] || info.Size() > maxFileBytes {
-			return nil
-		}
+	for _, rel := range r.collectPaths() {
 		if req.PathPrefix != "" && !strings.HasPrefix(rel, req.PathPrefix) {
-			return nil
+			continue
 		}
-		if len(cands) >= defaultScanFiles {
-			limitHit = true
-			return filepath.SkipAll
-		}
-		cands = append(cands, cand{rel, priority(rel)})
-		return nil
-	})
-	sort.SliceStable(cands, func(i, j int) bool {
-		if cands[i].prio != cands[j].prio {
-			return cands[i].prio < cands[j].prio
-		}
-		return cands[i].path < cands[j].path
-	})
+		cands = append(cands, cand{rel, 0})
+	}
 	res.CandidateFiles = len(cands)
+	if len(cands) > defaultScanFiles {
+		cands = cands[:defaultScanFiles]
+		limitHit = true
+	}
 	for _, c := range cands {
-		if ctx.Err() != nil || time.Now().After(deadline) {
+		if mode != "path" && (ctx.Err() != nil || time.Now().After(deadline)) {
 			deadlineHit = true
 			break
+		}
+		var h string
+		if gen != "" {
+			_ = r.db.QueryRow(`SELECT content_hash FROM files WHERE path=?`, c.path).Scan(&h)
+		}
+		if mode == "path" {
+			if strings.Contains(c.path, q) {
+				res.Hits = append(res.Hits, newHit(r.Name, c.path, h, "path", 1.0, "", 0, 0))
+			}
+			if len(res.Hits) >= req.MaxHits {
+				limitHit = true
+				break
+			}
+			continue
 		}
 		b, err := os.ReadFile(filepath.Join(r.Root, c.path))
 		if err != nil || blockedSensitive(string(b)) {
@@ -601,16 +727,7 @@ func (r *RepoProvider) liveMode(ctx context.Context, req SearchRequest, mode, ge
 		}
 		res.ScannedFiles++
 		text := string(b)
-		var h string
-		if gen != "" {
-			_ = r.db.QueryRow(`SELECT content_hash FROM files WHERE path=?`, c.path).Scan(&h)
-		}
-		switch mode {
-		case "path":
-			if strings.Contains(c.path, q) {
-				res.Hits = append(res.Hits, newHit(r.Name, c.path, h, "path", 1.0, "", 0, 0))
-			}
-		case "exact":
+		if mode == "exact" {
 			if idx := strings.Index(text, q); idx >= 0 {
 				line := strings.Count(text[:idx], "\n") + 1
 				start, end := excerptLines(text, idx, q)

@@ -4,7 +4,8 @@ input: "ToolSearch 召回噪音大的实测根因是什么，改了哪三项？"
 
 repo_fixture:
   commit: "5aebc3d10d7773d489de3ec0130992a29b22c60f"
-  index_generation: "repo-index:1"
+  readiness: "ready_degraded"
+  index_generation: null
 
 authoritative_entries: ["docs/tech-design/issue-113176-toolsearch-retrieval.md"]
 forbidden_paths: []

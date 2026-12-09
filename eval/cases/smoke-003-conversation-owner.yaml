@@ -4,7 +4,8 @@ input: "WorkBuddy 主对话的统一承载组件是什么？旧入口还有效�
 
 repo_fixture:
   commit: "5aebc3d10d7773d489de3ec0130992a29b22c60f"
-  index_generation: "repo-index:1"
+  readiness: "ready_degraded"
+  index_generation: null
 
 authoritative_entries: ["WORKBUDDY-TROUBLESHOOTING.md"]
 forbidden_paths:

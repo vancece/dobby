@@ -4,7 +4,8 @@ input: "仓库对 commit message 的 subject 有什么强制要求？"
 
 repo_fixture:
   commit: "5aebc3d10d7773d489de3ec0130992a29b22c60f"
-  index_generation: "repo-index:1"
+  readiness: "ready_degraded"
+  index_generation: null
 
 authoritative_entries: ["COMMIT_RULE.md", "CODEBUDDY.md"]
 forbidden_paths: []

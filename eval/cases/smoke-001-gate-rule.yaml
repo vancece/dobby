@@ -4,7 +4,8 @@ input: "合入 main 的 PR 标题需要满足什么条件？"
 
 repo_fixture:
   commit: "5aebc3d10d7773d489de3ec0130992a29b22c60f"
-  index_generation: "repo-index:1"
+  readiness: "ready_degraded"
+  index_generation: null
 
 authoritative_entries:
   - ".ci/pr.yml"

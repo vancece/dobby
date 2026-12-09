@@ -101,3 +101,7 @@ func (c *Context) SystemPrompt() string {
 }
 
 func (c *Context) Hash() string { return hashText(c.SystemPrompt()) }
+
+// SanitizeText exposes the same normalization used for Rule/evidence/Message
+// injection, so the eval gate can verify it without a second implementation.
+func SanitizeText(s string) string { return sanitize(s) }
