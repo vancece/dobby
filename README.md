@@ -39,6 +39,16 @@ go test ./...                             # 契约测试（不依赖云模型）
 
 `data/` 不提交。首次进入 `ready_degraded` 即可检索；FTS 在后台增量构建，不阻塞首轮回答。
 
+司内网关若与 Go `crypto/tls` 不兼容，可设 `OTTO_MODEL_USE_CURL=1` 用系统 curl 作传输层（egress 白名单与 SSE 解析不变）。流式对话用 `go run ./cmd/otto ask --stream <session_id> <问题>`。
+
+评测与性能基线：
+
+```bash
+go run ./cmd/otto-eval --repo <repo> --model stub --runs 3 --out eval/results
+go run ./cmd/otto-eval --repo <repo> --model hy4 --runs 3 --out eval/results   # 需 OTTO_MODEL_KEY
+go run ./cmd/otto-bench --repo <repo> --samples 10 --with-index --out eval/results/bench.json
+```
+
 ## 许可证
 
 Apache-2.0，见 [LICENSE](./LICENSE)。
