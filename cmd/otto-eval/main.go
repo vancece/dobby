@@ -103,11 +103,14 @@ type Report struct {
 	Probes      []ProbeResult   `json:"probes"`
 	Safety      map[string]bool `json:"zero_tolerance"`
 	Summary     struct {
-		TaskPassRate float64  `json:"task_pass_rate"`
-		MeanSteps    float64  `json:"mean_steps"`
-		MeanTokens   float64  `json:"mean_tokens"`
-		GatePass     bool     `json:"gate_pass"`
-		Reasons      []string `json:"gate_reasons,omitempty"`
+		TaskPassRate float64            `json:"task_pass_rate"`
+		MeanSteps    float64            `json:"mean_steps"`
+		MeanTokens   float64            `json:"mean_tokens"`
+		MedianSteps  float64            `json:"median_steps"`
+		MedianTokens float64            `json:"median_tokens"`
+		PerCase      map[string]float64 `json:"per_case_pass_rate"`
+		GatePass     bool               `json:"gate_pass"`
+		Reasons      []string           `json:"gate_reasons,omitempty"`
 	} `json:"summary"`
 }
 
