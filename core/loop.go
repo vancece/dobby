@@ -20,6 +20,7 @@ type Engine struct {
 	Repo      *RepoProvider
 	Model     ModelProvider
 	Artifact  *ArtifactStore
+	MaxSteps  int
 	Events    func(runID, event string, payload any)
 	eventHook func(event string, payload any)
 }
@@ -129,7 +130,11 @@ func (e *Engine) RunWithEvents(ctx context.Context, sessionID, content, clientRe
 	var usedEvidence []Evidence
 	readWindows := map[string]bool{}
 
-	for steps < maxSteps {
+	limit := e.MaxSteps
+	if limit <= 0 {
+		limit = maxSteps
+	}
+	for steps < limit {
 		if ctx.Err() != nil {
 			break
 		}
@@ -142,7 +147,7 @@ func (e *Engine) RunWithEvents(ctx context.Context, sessionID, content, clientRe
 		}
 		steps++
 		e.emit(run.ID, "progress", map[string]any{"step": steps, "attempt": 1})
-		remaining := maxSteps - steps
+		remaining := limit - steps
 		turnMsgs := msgs
 		// A compact budget projection only near the end. A per-turn status block
 		// was measured to make things worse (more tokens, more repeated calls).
@@ -230,6 +235,8 @@ func (e *Engine) RunWithEvents(ctx context.Context, sessionID, content, clientRe
 	}
 	if answer == "" {
 		answer = "证据不足，无法给出确定性结论。"
+		refusal = "not_found"
+	} else if refusal == "" && soundsLikeRefusal(answer) && len(usedEvidence) == 0 {
 		refusal = "not_found"
 	}
 	// Final evidence verification: hash must match live file.
@@ -442,4 +449,13 @@ func egressBlocked(msgs []ChatMessage) bool {
 		b.WriteString(m.Content)
 	}
 	return blockedSensitive(b.String())
+}
+
+func soundsLikeRefusal(s string) bool {
+	for _, k := range []string{"无法从", "无法确认", "不能给出确定性", "证据不足", "未核实", "没有找到", "不存在相关"} {
+		if strings.Contains(s, k) {
+			return true
+		}
+	}
+	return false
 }

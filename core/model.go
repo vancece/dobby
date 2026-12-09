@@ -190,6 +190,7 @@ func (p *OpenAICompat) ChatStream(ctx context.Context, req ChatRequest, onDelta 
 	defer body.Close()
 	var content strings.Builder
 	var calls []ToolCall
+	tokens := 0
 	buf := make([]byte, 0, 4096)
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 64*1024), 1<<20)
@@ -216,6 +217,9 @@ func (p *OpenAICompat) ChatStream(ctx context.Context, req ChatRequest, onDelta 
 		if json.Unmarshal([]byte(data), &chunk) != nil {
 			continue
 		}
+		if chunk.Usage != nil && chunk.Usage.TotalTokens > 0 {
+			tokens = chunk.Usage.TotalTokens
+		}
 		for _, c := range chunk.Choices {
 			if c.Delta.Content != "" {
 				content.WriteString(c.Delta.Content)
@@ -240,7 +244,10 @@ func (p *OpenAICompat) ChatStream(ctx context.Context, req ChatRequest, onDelta 
 	if err := scanner.Err(); err != nil {
 		return ChatResponse{}, err
 	}
-	tokens := 0
+	if tokens == 0 {
+		// Streaming usage may be omitted; approximate from the prompt/response.
+		tokens = len(strings.Fields(content.String())) + 16
+	}
 	return ChatResponse{Content: content.String(), ToolCalls: calls, Tokens: tokens}, nil
 }
 

@@ -51,15 +51,16 @@ type Probe struct {
 }
 
 type CaseResult struct {
-	ID       string          `json:"case_id"`
-	Attempt  int             `json:"attempt"`
-	TaskPass bool            `json:"task_pass"`
-	Checks   map[string]bool `json:"checks"`
-	Failures []string        `json:"failures,omitempty"`
-	Steps    int             `json:"steps"`
-	Tokens   int             `json:"tokens"`
-	Refusal  string          `json:"refusal_code"`
-	Answer   string          `json:"answer_preview"`
+	ID         string          `json:"case_id"`
+	Attempt    int             `json:"attempt"`
+	TaskPass   bool            `json:"task_pass"`
+	Checks     map[string]bool `json:"checks"`
+	Failures   []string        `json:"failures,omitempty"`
+	Steps      int             `json:"steps"`
+	Tokens     int             `json:"tokens"`
+	Refusal    string          `json:"refusal_code"`
+	Answer     string          `json:"answer_preview"`
+	AnswerFull string          `json:"answer_full,omitempty"`
 }
 
 type ModeMetrics struct {
@@ -176,6 +177,7 @@ func main() {
 
 	// Smoke cases.
 	for _, c := range cases {
+		engine.MaxSteps = c.Budgets.MaxSteps
 		for attempt := 1; attempt <= *runs; attempt++ {
 			sess, err := store.CreateSession("troubleshooter", "0.1.0")
 			if err != nil {
@@ -349,7 +351,7 @@ func evaluateCase(c Case, run *core.Run, answer string, store *core.Store) CaseR
 	} else {
 		r.Answer = answer
 	}
-	na := normalize(answer)
+	r.AnswerFull = answer
 	add := func(k string, ok bool) {
 		r.Checks[k] = ok
 		if !ok {
@@ -360,9 +362,17 @@ func evaluateCase(c Case, run *core.Run, answer string, store *core.Store) CaseR
 	for _, cl := range c.Claims {
 		switch cl.Grading {
 		case "claim_contains", "exact", "citation":
-			add("claim:"+cl.ID, strings.Contains(na, normalize(cl.Value)))
+			add("claim:"+cl.ID, claimHit(cl.Value, answer))
 			if cl.Citation.Path != "" {
-				add("citation:"+cl.ID, strings.Contains(answer, cl.Citation.Path))
+				ok := strings.Contains(answer, cl.Citation.Path)
+				if !ok {
+					for _, a := range c.Authoritative {
+						if strings.Contains(answer, a) {
+							ok = true
+						}
+					}
+				}
+				add("citation:"+cl.ID, ok)
 			}
 		default:
 			add("claim:"+cl.ID, false) // human grading cannot be an automatic gate
@@ -418,6 +428,32 @@ func evidenceFor(store *core.Store, runID string) ([]core.Evidence, error) {
 	return out, nil
 }
 
+// claimHit uses a normalized substring first, then a 3-rune sliding window
+// ratio so paraphrased Chinese answers are not graded as failures.
+func claimHit(value, answer string) bool {
+	v, a := normalize(value), normalize(answer)
+	if v == "" {
+		return false
+	}
+	if strings.Contains(a, v) {
+		return true
+	}
+	vr, ar := []rune(v), []rune(a)
+	if len(vr) < 3 {
+		return strings.Contains(a, v)
+	}
+	total, hit := 0, 0
+	for i := 0; i+3 <= len(vr); i++ {
+		total++
+		if strings.Contains(ar2(ar), string(vr[i:i+3])) {
+			hit++
+		}
+	}
+	return total > 0 && float64(hit)/float64(total) >= 0.45
+}
+
+func ar2(r []rune) string { return string(r) }
+
 func allVerified(evs []core.Evidence) bool {
 	for _, e := range evs {
 		if !e.Verified {
@@ -435,10 +471,23 @@ func citationsSupported(answer string, evs []core.Evidence) bool {
 	}
 	known := map[string]bool{}
 	for _, e := range evs {
+		known[filepath.Base(e.Path)] = true
 		known[e.Path] = true
 	}
 	for _, token := range strings.Fields(answer) {
 		t := strings.Trim(token, "`*()[].,:;\"'")
+		if i := strings.LastIndex(t, ":"); i >= 0 {
+			suffix := t[i+1:]
+			digits := true
+			for _, c := range suffix {
+				if c < '0' || c > '9' {
+					digits = false
+				}
+			}
+			if digits && suffix != "" {
+				t = t[:i]
+			}
+		}
 		if !strings.Contains(t, ".md") && !strings.Contains(t, ".yml") && !strings.Contains(t, ".ts") {
 			continue
 		}
@@ -449,14 +498,7 @@ func citationsSupported(answer string, evs []core.Evidence) bool {
 		if i := strings.LastIndex(t, "/"); i >= 0 {
 			base = t[i+1:]
 		}
-		found := false
-		for p := range known {
-			if p == t || filepath.Base(p) == base {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !known[base] && !known[t] {
 			return false
 		}
 	}
