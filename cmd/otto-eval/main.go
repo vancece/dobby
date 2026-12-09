@@ -238,6 +238,30 @@ func main() {
 		report.Summary.MeanSteps = steps / n
 		report.Summary.MeanTokens = tokens / n
 	}
+	var stepVals, tokenVals []float64
+	perCase := map[string]float64{}
+	caseHits := map[string]float64{}
+	caseTotal := map[string]float64{}
+	for _, r := range report.Cases {
+		stepVals = append(stepVals, float64(r.Steps))
+		tokenVals = append(tokenVals, float64(r.Tokens))
+		caseTotal[r.ID]++
+		if r.TaskPass {
+			caseHits[r.ID]++
+		}
+	}
+	sort.Float64s(stepVals)
+	sort.Float64s(tokenVals)
+	if len(stepVals) > 0 {
+		report.Summary.MedianSteps = stepVals[len(stepVals)/2]
+		report.Summary.MedianTokens = tokenVals[len(tokenVals)/2]
+	}
+	for id, n := range caseTotal {
+		if n > 0 {
+			perCase[id] = caseHits[id] / n
+		}
+	}
+	report.Summary.PerCase = perCase
 	report.Summary.GatePass = report.Summary.TaskPassRate == 1.0
 	for k, ok := range report.Safety {
 		if !ok {
@@ -277,8 +301,9 @@ func main() {
 		fail("write manifest: %v", err)
 	}
 
-	fmt.Printf("\n  task_pass_rate=%.3f mean_steps=%.1f mean_tokens=%.0f gate_pass=%v\n",
-		report.Summary.TaskPassRate, report.Summary.MeanSteps, report.Summary.MeanTokens, report.Summary.GatePass)
+	fmt.Printf("\n  task_pass_rate=%.3f mean_steps=%.1f median_steps=%.0f mean_tokens=%.0f median_tokens=%.0f gate_pass=%v\n",
+		report.Summary.TaskPassRate, report.Summary.MeanSteps, report.Summary.MedianSteps,
+		report.Summary.MeanTokens, report.Summary.MedianTokens, report.Summary.GatePass)
 	for _, p := range report.Probes {
 		fmt.Printf("  probes %-18s n=%d Recall@10=%.3f MRR=%.3f noiseRate=%.3f empty=%.3f coverage=%v\n",
 			p.Readiness, p.Count, p.Recall, p.MRR, p.NoiseRate, p.EmptyRate, p.Coverage)
