@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/vancece/otto/spi/run.schema.json",
+  "title": "Otto Run",
+  "type": "object",
+  "required": ["run_id", "session_id", "attempt", "status", "root_run_id"],
+  "properties": {
+    "run_id": { "type": "string" },
+    "session_id": { "type": "string" },
+    "attempt": { "type": "integer", "minimum": 1 },
+    "status": { "enum": ["preparing", "running", "waiting", "cancelling", "completed", "failed", "cancelled", "interrupted"] },
+    "wait_reason": { "enum": ["model", "capability", "approval", "delegate", null] },
+    "root_run_id": { "type": "string" },
+    "parent_run_id": { "type": ["string", "null"] },
+    "delegate_invocation_id": { "type": ["string", "null"] },
+    "agent_id": { "type": "string" },
+    "agent_version": { "type": "string" },
+    "model": { "type": "string" },
+    "prompt_hash": { "type": "string" },
+    "repo_readiness": { "enum": ["loading", "ready_degraded", "ready_indexed", "draining", "failed"] },
+    "repo_generation": { "type": ["string", "null"] },
+    "refusal_code": { "enum": ["not_found", "search_incomplete", "inaccessible", "out_of_scope", ""] },
+    "steps": { "type": "integer", "minimum": 0 },
+    "tokens": { "type": "integer", "minimum": 0 },
+    "tool_failures": { "type": "integer", "minimum": 0 },
+    "created_at": { "type": "string", "format": "date-time" },
+    "updated_at": { "type": "string", "format": "date-time" }
+  },
+  "additionalProperties": false
+}

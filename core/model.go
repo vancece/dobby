@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 )
@@ -62,6 +63,7 @@ type OpenAICompat struct {
 	Model        string
 	APIKey       string
 	AllowedHosts []string // egress policy: only these hosts may receive context
+	useCurl      bool     // use system curl when crypto/tls cannot reach the gateway
 	client       *http.Client
 }
 
@@ -73,8 +75,14 @@ func NewOpenAICompat(endpoint, model, key string) *OpenAICompat {
 	if extra := os.Getenv("OTTO_MODEL_ALLOWED_HOSTS"); extra != "" {
 		hosts = append(hosts, strings.Split(extra, ",")...)
 	}
+	tr := &http.Transport{MaxIdleConns: 10, IdleConnTimeout: 30 * time.Second}
+	if os.Getenv("OTTO_MODEL_DIRECT") == "1" {
+		// Bypass broken/managed proxies: the egress allowlist above is the policy.
+		tr.Proxy = nil
+	}
 	return &OpenAICompat{Endpoint: endpoint, Model: model, APIKey: key, AllowedHosts: hosts,
-		client: &http.Client{Timeout: 120 * time.Second}}
+		useCurl: os.Getenv("OTTO_MODEL_USE_CURL") == "1",
+		client:  &http.Client{Timeout: 120 * time.Second, Transport: tr}}
 }
 
 func (p *OpenAICompat) Name() string { return p.Model }
@@ -114,6 +122,59 @@ func (p *OpenAICompat) buildRequest(ctx context.Context, req ChatRequest, stream
 	return httpReq, nil
 }
 
+// do returns the response body reader. curl is a transport fallback only:
+// request shaping, egress allowlist and SSE parsing stay in this package.
+func (p *OpenAICompat) do(ctx context.Context, httpReq *http.Request) (io.ReadCloser, error) {
+	if !p.useCurl {
+		resp, err := p.client.Do(httpReq)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+			resp.Body.Close()
+			return nil, fmt.Errorf("model http %d: %s", resp.StatusCode, strings.TrimSpace(string(raw))[:300])
+		}
+		return resp.Body, nil
+	}
+	body, err := io.ReadAll(httpReq.Body)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"-sS", "--noproxy", "*", "--max-time", "120", "-X", "POST",
+		"-H", "Content-Type: application/json",
+		"-H", "Authorization: " + httpReq.Header.Get("Authorization"),
+		"--data-binary", "@-", httpReq.URL.String()}
+	cmd := exec.CommandContext(ctx, "curl", args...)
+	cmd.Stdin = bytes.NewReader(body)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return &cmdReader{ReadCloser: stdout, wait: func() error {
+		err := cmd.Wait()
+		if err != nil && stderr.Len() > 0 {
+			return fmt.Errorf("curl: %w: %s", err, strings.TrimSpace(stderr.String()))
+		}
+		return err
+	}}, nil
+}
+
+type cmdReader struct {
+	io.ReadCloser
+	wait func() error
+}
+
+func (c *cmdReader) Close() error {
+	_ = c.ReadCloser.Close()
+	return c.wait()
+}
+
 // ChatStream parses OpenAI-compatible SSE chunks and projects token deltas.
 // SSE is a projection only: the final assistant Message is still committed by
 // the Session writer from the aggregated text.
@@ -122,19 +183,15 @@ func (p *OpenAICompat) ChatStream(ctx context.Context, req ChatRequest, onDelta 
 	if err != nil {
 		return ChatResponse{}, err
 	}
-	resp, err := p.client.Do(httpReq)
+	body, err := p.do(ctx, httpReq)
 	if err != nil {
 		return ChatResponse{}, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return ChatResponse{}, fmt.Errorf("model http %d: %s", resp.StatusCode, strings.TrimSpace(string(raw))[:300])
-	}
+	defer body.Close()
 	var content strings.Builder
 	var calls []ToolCall
 	buf := make([]byte, 0, 4096)
-	scanner := bufio.NewScanner(resp.Body)
+	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 64*1024), 1<<20)
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -192,17 +249,14 @@ func (p *OpenAICompat) Chat(ctx context.Context, req ChatRequest) (ChatResponse,
 	if err != nil {
 		return ChatResponse{}, err
 	}
-	resp, err := p.client.Do(httpReq)
+	body, err := p.do(ctx, httpReq)
 	if err != nil {
 		return ChatResponse{}, err
 	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	defer body.Close()
+	raw, err := io.ReadAll(io.LimitReader(body, 4<<20))
 	if err != nil {
 		return ChatResponse{}, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return ChatResponse{}, fmt.Errorf("model http %d: %s", resp.StatusCode, strings.TrimSpace(string(raw))[:300])
 	}
 	var out struct {
 		Choices []struct {

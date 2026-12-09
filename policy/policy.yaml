@@ -1,0 +1,16 @@
+# Capability allow / approval / deny. V0 only uses the built-in host:repo Tool.
+version: 0
+capabilities:
+  repo.search: { decision: allow, read_only: true }
+  repo.read:   { decision: allow, read_only: true }
+defaults:
+  decision: deny
+  timeout_action: deny
+approvals:
+  auto_scope: []          # V0 has no write actions to auto-approve
+  never_auto:
+    - install_package
+    - delete_directory
+    - modify_remote
+    - send_message
+    - new_domain_access

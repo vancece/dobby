@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/vancece/otto/spi/message.schema.json",
+  "title": "Otto Message",
+  "type": "object",
+  "required": ["message_id", "session_id", "role", "content", "created_at"],
+  "properties": {
+    "message_id": { "type": "string" },
+    "session_id": { "type": "string" },
+    "run_id": { "type": "string" },
+    "role": { "enum": ["user", "assistant"] },
+    "content": { "type": "string" },
+    "created_at": { "type": "string", "format": "date-time" }
+  },
+  "additionalProperties": false
+}

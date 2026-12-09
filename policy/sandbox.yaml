@@ -1,0 +1,17 @@
+# Security level, workspace boundary and protected paths.
+version: 0
+security_level: S0        # host policy only; no OS sandbox for V0
+workspace:
+  root_from: OTTO_REPO_ROOT
+  symlink_policy: reject_escape
+  shell: disabled
+protected_paths:
+  - "**/.ssh/**"
+  - "**/.aws/credentials"
+  - "**/.env*"
+  - "**/*.pem"
+  - "**/*.key"
+egress:
+  default: local_only
+  allowed_model_hosts: [tokenlink.woa.com]
+  opt_in_env: OTTO_MODEL_KEY
