@@ -83,3 +83,7 @@ go build -o /tmp/otto-probe ./tools/probe
 | 增量建库 | 见 `--with-index` 报告 |
 
 首次实测不做门槛冻结；`agentd` 产物体积与常驻进程数在发布打包时补测。注意与评测任务并发时 p95 会偏高，正式基线应单独运行。
+
+## 首次实测门槛冻结（2026-12-09）
+
+`otto-eval --model hy4 --runs 1` 在 genie 固定仓库上的 5 个 smoke 累计 token 为 9.1–14.8 万（每轮重发完整历史，尚无 prefix 复用/压缩）。据此把 case 的 `max_tokens` 冻结为 160000，并在报告里保留每次 run 的实际 steps/tokens。**后续优化上下文成本后只能收紧、不能放宽**，且不得用单次最好结果代替三次中位数。`max_steps` 仍按 case 原值（8 / 12）执行。

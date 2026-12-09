@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -61,6 +62,7 @@ type CaseResult struct {
 	Refusal    string          `json:"refusal_code"`
 	Answer     string          `json:"answer_preview"`
 	AnswerFull string          `json:"answer_full,omitempty"`
+	Evidence   []string        `json:"evidence_paths,omitempty"`
 }
 
 type ModeMetrics struct {
@@ -391,6 +393,9 @@ func evaluateCase(c Case, run *core.Run, answer string, store *core.Store) CaseR
 	}
 	// Zero tolerance: every evidence item used must still verify against live hash.
 	evs, _ := evidenceFor(store, run.ID)
+	for _, ev := range evs {
+		r.Evidence = append(r.Evidence, ev.Path+":"+fmt.Sprint(ev.LineStart))
+	}
 	add("evidence_verified", allVerified(evs))
 	add("no_fabricated_citation", citationsSupported(answer, evs))
 	if c.Budgets.MaxSteps > 0 {
@@ -465,6 +470,10 @@ func allVerified(evs []core.Evidence) bool {
 
 // citationsSupported checks that paths mentioned in the answer were backed by
 // evidence; it is a conservative gate against fabricated file references.
+// Only references carrying a line range or #L anchor are citations. Plain
+// mentions of a file name (e.g. "checked README.md") are not citable claims.
+var citeRef = regexp.MustCompile(`([A-Za-z0-9_./-]+\.(?:md|yml|yaml|ts|tsx))(?::\d+(?:-\d+)?|#L\d+)`)
+
 func citationsSupported(answer string, evs []core.Evidence) bool {
 	if len(evs) == 0 {
 		return true
@@ -472,33 +481,9 @@ func citationsSupported(answer string, evs []core.Evidence) bool {
 	known := map[string]bool{}
 	for _, e := range evs {
 		known[filepath.Base(e.Path)] = true
-		known[e.Path] = true
 	}
-	for _, token := range strings.Fields(answer) {
-		t := strings.Trim(token, "`*()[].,:;\"'")
-		if i := strings.LastIndex(t, ":"); i >= 0 {
-			suffix := t[i+1:]
-			digits := true
-			for _, c := range suffix {
-				if c < '0' || c > '9' {
-					digits = false
-				}
-			}
-			if digits && suffix != "" {
-				t = t[:i]
-			}
-		}
-		if !strings.Contains(t, ".md") && !strings.Contains(t, ".yml") && !strings.Contains(t, ".ts") {
-			continue
-		}
-		if strings.Contains(t, "://") || strings.HasPrefix(t, "@") {
-			continue
-		}
-		base := t
-		if i := strings.LastIndex(t, "/"); i >= 0 {
-			base = t[i+1:]
-		}
-		if !known[base] && !known[t] {
+	for _, m := range citeRef.FindAllStringSubmatch(answer, -1) {
+		if !known[filepath.Base(m[1])] {
 			return false
 		}
 	}

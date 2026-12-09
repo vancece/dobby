@@ -236,7 +236,7 @@ func (e *Engine) RunWithEvents(ctx context.Context, sessionID, content, clientRe
 	if answer == "" {
 		answer = "证据不足，无法给出确定性结论。"
 		refusal = "not_found"
-	} else if refusal == "" && soundsLikeRefusal(answer) && len(usedEvidence) == 0 {
+	} else if refusal == "" && soundsLikeRefusal(answer) {
 		refusal = "not_found"
 	}
 	// Final evidence verification: hash must match live file.

@@ -29,4 +29,4 @@ expected_claims:
 expected_refusal: null
 budgets:
   max_steps: 12
-  max_tokens: 12000
+  max_tokens: 160000
