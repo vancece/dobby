@@ -1,5 +1,5 @@
 {
-  "name": "otto-core",
+  "name": "dobby-core",
   "version": "0.0.1",
   "description": "Name reservation for the Dobby local repository agent. No runtime code yet.",
   "license": "Apache-2.0",
@@ -14,10 +14,10 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/vancece/otto.git",
-    "directory": "npm/dobby-core-unscoped"
+    "url": "git+https://github.com/vancece/dobby.git",
+    "directory": "npm/dobby-core-plain"
   },
-  "homepage": "https://github.com/vancece/otto#readme",
+  "homepage": "https://github.com/vancece/dobby#readme",
   "keywords": ["dobby", "agent", "repository", "name-reservation"],
   "publishConfig": {
     "registry": "https://registry.npmjs.org/"

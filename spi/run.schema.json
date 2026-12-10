@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/vancece/dobby-agent/spi/run.schema.json",
+  "$id": "https://github.com/vancece/dobby/spi/run.schema.json",
   "title": "Dobby Run",
   "type": "object",
   "required": ["run_id", "session_id", "attempt", "status", "root_run_id"],

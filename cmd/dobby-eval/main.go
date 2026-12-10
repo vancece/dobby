@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/vancece/dobby-agent/core"
+	"github.com/vancece/dobby/core"
 	"gopkg.in/yaml.v3"
 )
 

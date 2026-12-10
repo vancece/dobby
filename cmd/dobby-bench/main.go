@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/vancece/dobby-agent/core"
+	"github.com/vancece/dobby/core"
 )
 
 type Sample struct {

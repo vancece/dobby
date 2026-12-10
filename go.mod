@@ -1,4 +1,4 @@
-module github.com/vancece/dobby-agent
+module github.com/vancece/dobby
 
 go 1.26.1
 

@@ -53,10 +53,11 @@ go run ./cmd/dobby-bench --repo <repo> --samples 10 --with-index --out eval/resu
 
 Apache-2.0，见 [LICENSE](./LICENSE)。
 
-## 品牌迁移说明（2026-12-10）
+## 品牌与资源（2026-12-10 全量改名完成）
 
-本项目的产品名为 **Dobby Agent**。本次改名范围为品牌/文档/页面与内部技术标识（A+B）：Go module `github.com/vancece/dobby-agent`、`DOBBY_*` 环境变量、`cmd/dobby*` 命令、`dobby.db`、SPI schema `$id`、前端包与样式类名。
+本项目的产品名为 **Dobby Agent**，仓库为 [`vancece/dobby`](https://github.com/vancece/dobby)，npm 组织为 `@dobby-agent`。
 
-**故意保留的外部标识（C 档）**：GitHub 仓库仍为 `vancece/otto`；已发布的 npm 包 `@otto-agent/otto-core@0.0.1` 与 `@workly-labs/otto-core@0.0.1` 及其组织名不变，npm 占位包 README 已标注旧品牌。module path 指向目标仓库名，因此迁移期内存在已知的名实不符；若将来改仓库名，需同步核对 module path、remote 与 CI。
-
-**存量处置**：本地 `otto.db` 与 `eval/results/` 归档不迁移、不继承；旧 `OTTO_*` 环境变量不保留兼容期。
+- Go module `github.com/vancece/dobby`、`DOBBY_*` 环境变量、`cmd/dobby*` 命令、`dobby.db`、SPI schema `$id`、前端包与样式类名全部使用新名
+- 占位包：`@dobby-agent/dobby-core` 与 `dobby-core`（见 `npm/`）
+- 历史已发布包 `@otto-agent/otto-core@0.0.1`、`@workly-labs/otto-core@0.0.1` 保留在 npm 上，不再维护，仅作历史记录
+- 本地 `otto.db` 与 `eval/results/` 归档不迁移、不继承；旧 `OTTO_*` 环境变量无兼容期
