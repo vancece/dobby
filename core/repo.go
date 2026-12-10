@@ -133,7 +133,7 @@ const (
 	defaultScanFiles  = 20000
 	maxScanCandidates = 20000
 	defaultDeadlineMs = 2000
-	defaultIndexFiles = 4000
+	defaultIndexFiles = 6000
 )
 
 // OpenRepo validates root and policy, then immediately enters ready_degraded.
@@ -414,12 +414,16 @@ func priority(rel string) int {
 	switch {
 	case base == "codebuddy.md" || base == "agents.md" || strings.Contains(rel, ".codebuddy/rules/"):
 		return 0
+	case base == "commit_rule.md" || strings.HasPrefix(rel, ".ci/") ||
+		strings.Contains(rel, "/scripts/check-") || strings.HasPrefix(rel, "policy/") ||
+		strings.HasSuffix(base, ".schema.json"):
+		return 1 // CI gates, commit rules and SPI contracts are high-value evidence
 	case strings.HasPrefix(base, "readme") || base == "architecture.md" || strings.Contains(base, "troubleshoot"):
-		return 1
-	case strings.HasPrefix(rel, "docs/"):
 		return 2
-	default:
+	case strings.HasPrefix(rel, "docs/"):
 		return 3
+	default:
+		return 4
 	}
 }
 
@@ -551,6 +555,9 @@ func (r *RepoProvider) searchMode(ctx context.Context, req SearchRequest, mode, 
 	case "path":
 		return r.liveMode(ctx, req, "path", gen, readiness)
 	case "exact":
+		if readiness == ReadinessIndexed && gen != "" {
+			return r.indexedExactMode(ctx, req, gen)
+		}
 		return r.liveMode(ctx, req, "exact", gen, readiness)
 	}
 	return emptyResult(mode)
@@ -564,17 +571,25 @@ func (r *RepoProvider) ftsMode(ctx context.Context, req SearchRequest, gen strin
 		res.UncoveredScope = []string{"<repo_root>"}
 		return res
 	}
-	terms := strings.Fields(strings.ToLower(normalizeIdentifiers(req.Query)))
+	rawTerms := strings.Fields(strings.ToLower(normalizeIdentifiers(req.Query)))
+	seenTerm := map[string]bool{}
+	terms := []string{}
+	for _, t := range rawTerms {
+		if !seenTerm[t] {
+			seenTerm[t] = true
+			terms = append(terms, t)
+		}
+	}
 	if len(terms) == 0 {
 		res.CoverageReason = reason("scope_unreadable")
 		return res
 	}
 	and := strings.Join(terms, " AND ")
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT path, bm25(fts_content) FROM fts_content WHERE fts_content MATCH ? ORDER BY rank LIMIT 100`, and)
+		`SELECT path, bm25(fts_content) FROM fts_content WHERE fts_content MATCH ? ORDER BY rank LIMIT 40`, and)
 	if err != nil {
 		rows, err = r.db.QueryContext(ctx,
-			`SELECT path, bm25(fts_content) FROM fts_content WHERE fts_content MATCH ? ORDER BY rank LIMIT 100`,
+			`SELECT path, bm25(fts_content) FROM fts_content WHERE fts_content MATCH ? ORDER BY rank LIMIT 40`,
 			strings.Join(terms, " OR "))
 		if err != nil {
 			res.CoverageReason = reason("scope_unreadable")
@@ -622,11 +637,100 @@ func (r *RepoProvider) ftsMode(ctx context.Context, req SearchRequest, gen strin
 	// relevance floor within this match_kind
 	floored := res.Hits[:0]
 	for _, h := range res.Hits {
-		if h.Score >= top["fts"]*req.MinScoreRatio {
+		floor := req.MinScoreRatio
+		if floor < 0.5 {
+			floor = 0.5
+		} // OR fallback is noisy; keep only strong hits
+		if h.Score >= top["fts"]*floor {
 			floored = append(floored, h)
 		}
 	}
 	res.Hits = floored
+	return res
+}
+
+// indexedExactMode serves exact matching from the committed FTS generation,
+// then layers a bounded live check over files not yet in that generation.
+func (r *RepoProvider) indexedExactMode(ctx context.Context, req SearchRequest, gen string) ModeResult {
+	res := emptyResult("exact")
+	res.Backend = "indexed_exact"
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT path, raw_text FROM fts_content WHERE instr(lower(raw_text), lower(?)) > 0`, req.Query)
+	if err != nil {
+		res.CoverageReason = reason("scope_unreadable")
+		return res
+	}
+	indexed := map[string]bool{}
+	for rows.Next() {
+		var p, text string
+		if rows.Scan(&p, &text) != nil {
+			continue
+		}
+		if req.PathPrefix != "" && !strings.HasPrefix(p, req.PathPrefix) {
+			continue
+		}
+		idx := strings.Index(strings.ToLower(text), strings.ToLower(req.Query))
+		if idx < 0 {
+			continue
+		}
+		line := strings.Count(text[:idx], "\n") + 1
+		start, end := excerptLines(text, idx, req.Query)
+		var h string
+		_ = r.db.QueryRow(`SELECT content_hash FROM files WHERE path=?`, p).Scan(&h)
+		indexed[p] = true
+		// Value-ordered score: root rules / troubleshooting docs outrank
+		// changesets and generated sources for the same exact phrase.
+		score := 1.0 + float64(10-priority(p))*0.1
+		res.Hits = append(res.Hits, newHit(r.Name, p, h, "exact", score, excerpt(text, start, end), line, line))
+	}
+	rows.Close()
+	// Dirty overlay: live-check a bounded prefix of files outside the generation.
+	deadline := time.Now().Add(time.Duration(req.Deadline) * time.Millisecond)
+	overlay := 0
+	for _, rel := range r.collectPaths() {
+		if indexed[rel] {
+			continue
+		}
+		if ctx.Err() != nil || time.Now().After(deadline) || overlay >= defaultScanFiles {
+			res.Coverage, res.CoverageReason = "partial", reason("dirty_overlay")
+			res.UncoveredScope = []string{"<repo_root:unindexed_files>"}
+			break
+		}
+		b, err := os.ReadFile(filepath.Join(r.Root, rel))
+		overlay++
+		if err != nil || blockedSensitive(string(b)) {
+			continue
+		}
+		text := string(b)
+		if idx := strings.Index(text, req.Query); idx >= 0 {
+			line := strings.Count(text[:idx], "\n") + 1
+			start, end := excerptLines(text, idx, req.Query)
+			var h string
+			_ = r.db.QueryRow(`SELECT content_hash FROM files WHERE path=?`, rel).Scan(&h)
+			score := 0.9 + float64(10-priority(rel))*0.1
+			res.Hits = append(res.Hits, newHit(r.Name, rel, h, "exact", score, excerpt(text, start, end), line, line))
+		}
+	}
+	sort.SliceStable(res.Hits, func(i, j int) bool {
+		if res.Hits[i].Score != res.Hits[j].Score {
+			return res.Hits[i].Score > res.Hits[j].Score
+		}
+		return res.Hits[i].Path < res.Hits[j].Path
+	})
+	if len(res.Hits) > req.MaxHits {
+		res.Hits = res.Hits[:req.MaxHits]
+		res.LimitHit = true
+	}
+	if res.Coverage == "unavailable" {
+		total, selected, hit := r.IndexStats()
+		res.ScannedFiles, res.CandidateFiles = selected, total
+		if hit {
+			res.Coverage, res.CoverageReason = "partial", reason("scan_limit")
+			res.UncoveredScope = []string{"<repo_root:unindexed_files>"}
+		} else {
+			res.Coverage, res.CoverageReason = "complete", nil
+		}
+	}
 	return res
 }
 

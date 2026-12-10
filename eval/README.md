@@ -87,3 +87,22 @@ go build -o /tmp/dobby-probe ./tools/probe
 ## 首次实测门槛冻结（2026-12-09）
 
 `dobby-eval --model hy4 --runs 1` 在 genie 固定仓库上的 5 个 smoke 累计 token 为 9.1–14.8 万（每轮重发完整历史，尚无 prefix 复用/压缩）。据此把 case 的 `max_tokens` 冻结为 160000，并在报告里保留每次 run 的实际 steps/tokens。**后续优化上下文成本后只能收紧、不能放宽**，且不得用单次最好结果代替三次中位数。`max_steps` 仍按 case 原值（8 / 12）执行。
+
+## 检索质量收敛（2026-12-10）
+
+根因：索引价值排序把 `.ci/`、门禁脚本、`COMMIT_RULE.md` 归到最低档，4000 文件预算被 rules/README/docs 占满，这些证据根本没进索引；`ready_indexed` 下 exact 仍走 live 有界扫描，2s deadline 只够读少量文件。
+
+改动：`priority` 把 CI 门禁、commit 规则、策略与 SPI schema 提到优先级 1；索引预算 4000 → 6000；`ready_indexed` 下 exact 改由 FTS generation 的 `raw_text` 精确匹配 + 有界 dirty overlay，并按价值打分取 top-k；FTS 的 OR 回退收紧 relevance floor 到 0.5。
+
+实测（15 条 probe、固定 k=10、genie 固定仓库、stub）：
+
+| 指标 | 收敛前 | 收敛后 |
+|---|---|---|
+| degraded 总 Recall@10 | 0.167 | **0.333** |
+| degraded exact | 0.167 | **1.000** |
+| indexed 总 Recall@10 | 0.367 | **0.533** |
+| indexed exact | 0.167 | **1.000** |
+| indexed fts | 0.300 | 0.300（未收敛） |
+| 首次建库 | 80.5 s | 141.5 s |
+
+已知未收敛：FTS 的 OR 回退 noiseRate 仍 0.642，exact 命中集噪声 0.676/0.804（Recall 达标但排序不够纯）。
