@@ -1,6 +1,6 @@
-# Otto · 评测与发布门
+# Dobby · 评测与发布门
 
-> Otto 文档集 · 索引见 [README.md](./README.md)
+> Dobby 文档集 · 索引见 [README.md](./README.md)
 
 这篇定义仓库助手如何评测、如何避免答案泄漏，以及如何与通用 Agent 公平比较。评测不是展示面板；它首先是可在本地重复运行的 case、manifest 和机器可读结果。
 
@@ -63,7 +63,7 @@ V0 统一输出 `task_pass`，并保留分项结果。任务成功率不再与�
 
 ## 三、防止评测泄漏
 
-- case 与 expected claims 存在 Otto 仓库或外置 fixture，不放进被测 repo index；
+- case 与 expected claims 存在 Dobby 仓库或外置 fixture，不放进被测 repo index；
 - 如果测试仓库包含 `eval/`、答案文件或生成报告，repo provider 默认排除；
 - runner 只把 `input` 和正常仓库上下文交给 Agent，不把 expected owner、claims、forbidden paths 或 grader 提示放进 prompt；
 - 每次运行固定 git commit、repo readiness、可选 generation、Agent/提示版本、模型版本和参数；
@@ -130,7 +130,7 @@ V0 的 Rule 指标只验证正确加载与引用；“语义上是否完全遵�
 ### V1
 
 - 扩到 15–20 个真实 incident case；
-- 同一 Otto 实现跑两组：
+- 同一 Dobby 实现跑两组：
   - `domain`：owner registry + route + scoped Rule；
   - `generic`：关闭 route 与 scoped Rule，但保留相同 search/read；
 - domain/generic 只按共同结果指标比较：`task_pass`、最终事实正确率、错误架构进入率、引用可核对率、步骤/token 与拒答质量；generic 不因没有 route 而被判 owner 失败；

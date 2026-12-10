@@ -1,6 +1,6 @@
-# Otto · 仓库 Provider 契约
+# Dobby · 仓库 Provider 契约
 
-> Otto 文档集 · 索引见 [README.md](./README.md)
+> Dobby 文档集 · 索引见 [README.md](./README.md)
 
 这篇定义 repo provider 的 search/read 契约、Rule 发现和 owner 路由。Tool 形态、无索引降级、后台索引与就绪状态统一见 [仓库工具与检索索引](./agent-retrieval.md)。本契约不在内核写死 `genie`；具体仓库通过约定和可选配置提供权威入口。
 
@@ -176,7 +176,7 @@ fts_content(path, raw_text, normalized_identifiers)
 两层 ignore：
 
 1. 仓库层：`.gitignore` 与用户在 repo 配置中声明的 include/exclude；
-2. Otto 安全层：凭据目录、`.env*`、私钥、VCS 内部目录、`node_modules`、`bazel-*`、构建产物、二进制和超大文件默认拒绝。
+2. Dobby 安全层：凭据目录、`.env*`、私钥、VCS 内部目录、`node_modules`、`bazel-*`、构建产物、二进制和超大文件默认拒绝。
 
 安全层 deny 不能被仓库配置放宽。文本进入 index、Evidence、Artifact 或模型 context 前都经过同一敏感信息 scanner；高置信密钥不写原文，只记录 `blocked_sensitive` metadata。`index.db` 可能包含源码副本，目录权限必须为 `0700`、文件为 `0600`，repo 卸载时删除对应 index。
 
@@ -215,7 +215,7 @@ Rule 注入模型上下文时的来源标注、固定说明与恶意 Rule 边界
 
 ### registry 来源
 
-repo provider 从约定和可选 `.otto/repo.yaml` 构建版本化 owner registry：
+repo provider 从约定和可选 `.dobby/repo.yaml` 构建版本化 owner registry：
 
 ```yaml
 routing:

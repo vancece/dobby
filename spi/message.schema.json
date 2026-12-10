@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/vancece/otto/spi/message.schema.json",
-  "title": "Otto Message",
+  "$id": "https://github.com/vancece/dobby-agent/spi/message.schema.json",
+  "title": "Dobby Message",
   "type": "object",
   "required": ["message_id", "session_id", "role", "content", "created_at"],
   "properties": {

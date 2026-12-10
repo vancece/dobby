@@ -1,12 +1,12 @@
-# Otto · V0 范围与验收
+# Dobby · V0 范围与验收
 
-> Otto 文档集 · 索引见 [README.md](./README.md)
+> Dobby 文档集 · 索引见 [README.md](./README.md)
 
 V0 聚焦交付可信的仓库问答基础。领域 owner 路由、跨进程插件、公共记忆和群聊分别安排在 V1、V2、V3、V4，详见 [版本路线](./agent-roadmap.md)。
 
 ## 一、V0 验收基线
 
-Otto 使用 Apache-2.0 协议。我们可以借鉴其他项目的设计思路，但不能直接复制受版权保护的代码或文字。引入第三方依赖时，仍要逐项检查许可证、NOTICE、源码提供和商标要求。
+Dobby 使用 Apache-2.0 协议。我们可以借鉴其他项目的设计思路，但不能直接复制受版权保护的代码或文字。引入第三方依赖时，仍要逐项检查许可证、NOTICE、源码提供和商标要求。
 
 V0 使用 5 个 smoke case 和 10–15 个检索 probe 验证运行时、path/exact/FTS、引用和安全底线。15–20 个真实 incident、owner 路由和结构化 Claim gate 进入 V1。
 
@@ -89,7 +89,7 @@ case、manifest、防泄漏、模型参数与 grader 统一见 [评测与发布�
 | B4 | **证据边界** | repo 索引由 repo provider 所有；Run 只复制实际使用的 evidence |
 | B5 | **后续可迁移** | V2 把 provider 搬到 stdio 进程时，不改变上层 invocation 与 Run 语义 |
 | B6 | **委派关系可演进** | Run 有 `root_run_id` 及可空 `parent_run_id` / `delegate_invocation_id`；V0 的 `root_run_id` 等于自身，后两者为空，不存在隐藏 Child Run |
-| B7 | **历史唯一真源** | provider 流、SSE 和内存缓存不保存第二份权威历史；重启只从 `otto.db` 恢复 |
+| B7 | **历史唯一真源** | provider 流、SSE 和内存缓存不保存第二份权威历史；重启只从 `dobby.db` 恢复 |
 | B8 | **旧结果隔离** | async callback 携带 `(run_id, attempt, invocation_id)`；不匹配时只追加 `discarded_callback(reason=stale_owner)` 审计 |
 
 ### C. 只读安全（必须通过）

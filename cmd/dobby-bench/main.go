@@ -1,4 +1,4 @@
-// Command otto-bench records the V0 E-section performance baseline. All
+// Command dobby-bench records the V0 E-section performance baseline. All
 // numbers come from actual measurements on the selected machine and repo.
 package main
 
@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/vancece/otto/core"
+	"github.com/vancece/dobby-agent/core"
 )
 
 type Sample struct {
@@ -48,7 +48,7 @@ func main() {
 	dir := *data
 	if dir == "" {
 		var err error
-		dir, err = os.MkdirTemp("", "otto-bench-")
+		dir, err = os.MkdirTemp("", "dobby-bench-")
 		if err != nil {
 			panic(err)
 		}
@@ -70,7 +70,7 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	store, err := core.OpenStore(filepath.Join(dir, "otto.db"))
+	store, err := core.OpenStore(filepath.Join(dir, "dobby.db"))
 	if err != nil {
 		panic(err)
 	}

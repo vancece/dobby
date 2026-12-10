@@ -1,12 +1,12 @@
-# Otto · 目的与原则
+# Dobby · 目的与原则
 
-> Otto 文档集 · 索引见 [README.md](./README.md)
+> Dobby 文档集 · 索引见 [README.md](./README.md)
 
-这篇说明 Otto 想解决什么问题、坚持哪些原则，以及哪些事情暂时不做。能力设计见 [agent-capability.md](./agent-capability.md)。
+这篇说明 Dobby 想解决什么问题、坚持哪些原则，以及哪些事情暂时不做。能力设计见 [agent-capability.md](./agent-capability.md)。
 
 ## 一、目的
 
-**Otto** 是一个采用 Apache-2.0 协议的开源个人 Agent。我们希望它好用、轻量，响应也尽可能快。
+**Dobby** 是一个采用 Apache-2.0 协议的开源个人 Agent。我们希望它好用、轻量，响应也尽可能快。
 
 近期先把开发和问题排查做好，长期再扩展成个人助手。它们共用同一套运行时，不会做成两个互不相干的产品。V0 做可信仓库运行基础；V1 用 owner 路由、Rule 和 incident 评测建立领域优势；V2 开放插件与通用能力；V3 加公共记忆与个人事务；V4 再做群聊和外部渠道。详细安排见 [版本路线](./agent-roadmap.md)。
 
@@ -53,7 +53,7 @@
 - 不在 V0 向模型开放任意 shell；先提供结构化、最小权限的只读工具；
 - 不为尚未实现的能力预留大量类型，只保留确定的协议版本与扩展字段；
 - 不为通用基础设施自造实现（SQLite 驱动/迁移、编解码、schema 校验、CLI、重试限流等）；成熟第三方库优先，详见 [agent-architecture.md](./agent-architecture.md)「第三方库优先」；
-- **不做独立日志系统**（结构化日志采集、集中检索、日志聚合、仪表盘、告警与保留策略）后置；V0 只保存 Session、Run 与实际使用的 evidence，它们属于 `otto.db` 内的数据，不是日志平台。
+- **不做独立日志系统**（结构化日志采集、集中检索、日志聚合、仪表盘、告警与保留策略）后置；V0 只保存 Session、Run 与实际使用的 evidence，它们属于 `dobby.db` 内的数据，不是日志平台。
 
 ## 五、分期
 

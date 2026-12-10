@@ -14,10 +14,10 @@ const SAMPLES = [
 ];
 
 const md = (text: string) => (
-  <div className="otto-md"><ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown></div>
+  <div className="dobby-md"><ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown></div>
 );
 
-export default function OttoApp() {
+export default function DobbyApp() {
   const { message } = AntdApp.useApp();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activeId, setActiveId] = useState<string>('');
@@ -107,16 +107,16 @@ export default function OttoApp() {
   })), [sessions]);
 
   return (
-    <div className="otto-root">
-      <aside className="otto-side">
-        <div className="otto-side-head">
-          <div className="otto-logo">🌿 Otto</div>
-          <div className="otto-sub">本地仓库助手 · 试用台</div>
+    <div className="dobby-root">
+      <aside className="dobby-side">
+        <div className="dobby-side-head">
+          <div className="dobby-logo">🌿 Dobby</div>
+          <div className="dobby-sub">本地仓库助手 · 试用台</div>
         </div>
-        <div className="otto-conv">
+        <div className="dobby-conv">
           <Conversations items={convItems} activeKey={activeId} onActiveChange={(k) => setActiveId(String(k))} groupable />
         </div>
-        <div className="otto-side-foot">
+        <div className="dobby-side-foot">
           <Button type="primary" block icon={<PlusOutlined />} onClick={newSession}>新建会话</Button>
           <div style={{ marginTop: 8, lineHeight: 1.6 }}>
             仓库内容按外部参考处理，<br />答案需带文件与行号可核对。
@@ -124,8 +124,8 @@ export default function OttoApp() {
         </div>
       </aside>
 
-      <main className="otto-main">
-        <div className="otto-bar">
+      <main className="dobby-main">
+        <div className="dobby-bar">
           <Tag color={readiness === 'ready_indexed' ? 'green' : 'blue'}>{readiness}</Tag>
           <Tag>{lastRun?.model || 'hy4 / stub'}</Tag>
           {lastRun && <Tag>steps {lastRun.steps} · tokens {lastRun.tokens.toLocaleString()}</Tag>}
@@ -137,9 +137,9 @@ export default function OttoApp() {
           </Tooltip>
         </div>
 
-        <div className="otto-bubbles">
+        <div className="dobby-bubbles">
           {messages.length === 0 ? (
-            <div className="otto-empty">
+            <div className="dobby-empty">
               <Empty description={activeId ? '问一个仓库里能查到的问题' : '先新建一个会话'} image={Empty.PRESENTED_IMAGE_SIMPLE} />
               <Prompts
                 title="试试这些问题"
@@ -153,7 +153,7 @@ export default function OttoApp() {
           )}
         </div>
 
-        <div className="otto-sender">
+        <div className="dobby-sender">
           <Sender
             value={value}
             onChange={setValue}

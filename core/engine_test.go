@@ -14,7 +14,7 @@ func newTestEngine(t *testing.T) *Engine {
 	_ = writeFile(filepath.Join(root, "rules.md"), "# Gate\nConversationEngine 是主入口\nPR 标题 关联 Issue 检查\n")
 	_ = writeFile(filepath.Join(root, "CODEBUDDY.md"), "Always cite file and line numbers.\n")
 	dir := t.TempDir()
-	store, err := OpenStore(filepath.Join(dir, "otto.db"))
+	store, err := OpenStore(filepath.Join(dir, "dobby.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestStartupReconcile(t *testing.T) {
 	r, _ := e.Store.Admit(s.ID, "q", "req-1", "stub", "hash", string(ReadinessDegraded), "")
 	_ = e.Store.Transition(r.ID, "preparing", "running", nil)
 	// Simulate a restart by opening a new Store on the same db path.
-	store2, err := OpenStore(filepath.Join(e.Store.dbPath(), "otto.db"))
+	store2, err := OpenStore(filepath.Join(e.Store.dbPath(), "dobby.db"))
 	if err == nil {
 		got, _ := store2.GetRun(r.ID)
 		if got.Status != "interrupted" {

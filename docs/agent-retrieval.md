@@ -1,6 +1,6 @@
-# Otto · 仓库工具与检索索引
+# Dobby · 仓库工具与检索索引
 
-> Otto 文档集 · 索引见 [README.md](./README.md)
+> Dobby 文档集 · 索引见 [README.md](./README.md)
 
 本文定义 Agent 如何访问仓库，以及索引如何在不阻塞使用的前提下提高检索速度。`repo.search/read` 的参数、Evidence、Rule 和 owner route 契约见 [仓库 Provider 契约](./agent-repo.md)；本文只负责交互形态、就绪模型、后端选择和索引生命周期。
 
@@ -152,7 +152,7 @@ V0 建立两层数据：
 search、read、Rule loader 和 indexer 必须共用同一套：
 
 - repo root 规范化与 symlink 逃逸检查；
-- `.gitignore`、用户 exclude 和 Otto 安全 deny；
+- `.gitignore`、用户 exclude 和 Dobby 安全 deny；
 - protected path、凭据和 secret/PII scanner；
 - 文件大小、单次结果、总扫描量和 deadline 上限；
 - Session identity、repo scope 和模型 egress policy。
@@ -163,9 +163,9 @@ ignore 不能只在索引阶段执行，否则实时 fallback 会重新读到被
 
 当前 Cursor 将仓库访问暴露为搜索、读取等 Agent Tool。[Instant Grep](https://cursor.com/docs/agent/tools/search) 在本地建立文本索引，以 Git commit 为基础并叠加工作树变化；索引不可用时仍可回退普通搜索。它说明高性能索引适合做 Tool 的透明加速层，而不是 Agent 可用性的前置条件。
 
-Goose 默认让模型先用 `tree` 理解结构，再通过 shell 使用 `rg`，之后用 `cat` / `sed` 读取；`analyze` 在调用时用 tree-sitter 做结构与调用图分析，也不维护持久化全仓语义索引。OpenHarness 提供 `glob`、`grep`、`read_file` 和 `bash`，优先使用 `rg`、缺失时退回 Python 扫描，同样不等待代码索引。两者证明“按需工具 + 有界结果”可以作为立即可用的基线，但 Otto 需要补上统一 root jail、Evidence 和可回放 generation。
+Goose 默认让模型先用 `tree` 理解结构，再通过 shell 使用 `rg`，之后用 `cat` / `sed` 读取；`analyze` 在调用时用 tree-sitter 做结构与调用图分析，也不维护持久化全仓语义索引。OpenHarness 提供 `glob`、`grep`、`read_file` 和 `bash`，优先使用 `rg`、缺失时退回 Python 扫描，同样不等待代码索引。两者证明“按需工具 + 有界结果”可以作为立即可用的基线，但 Dobby 需要补上统一 root jail、Evidence 和可回放 generation。
 
-Otto 不照搬任何一套实现：V0 保留结构化 Tool 和无索引 fallback，再用本地增量索引降低大仓库的重复扫描成本。
+Dobby 不照搬任何一套实现：V0 保留结构化 Tool 和无索引 fallback，再用本地增量索引降低大仓库的重复扫描成本。
 
 ## 九、V0 验收
 

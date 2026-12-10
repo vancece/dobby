@@ -1,6 +1,6 @@
-# Otto · 预期使用场景
+# Dobby · 预期使用场景
 
-> Otto 文档集 · 索引见 [README.md](./README.md)
+> Dobby 文档集 · 索引见 [README.md](./README.md)
 
 这篇从实际使用方式出发，说明为什么 Session、委派、记忆、权限和 Room 要这样设计。Room 的基本约束可在 V2 写成测试，V4 再实现。
 

@@ -1,6 +1,6 @@
-# Otto · 架构与形态
+# Dobby · 架构与形态
 
-> Otto 文档集 · 索引见 [README.md](./README.md)
+> Dobby 文档集 · 索引见 [README.md](./README.md)
 
 本文说明代码分层、数据所有权、插件接入方式及各模块之间的依赖边界。
 
@@ -64,7 +64,7 @@ Go。`agentd` 单二进制 + 内嵌 SQLite；Mac 本地跑通，同一代码库�
 
 ### 能用成熟库就不要重写
 
-SQLite、配置解析、schema 校验、CLI 等通用问题交给成熟库。Otto 自己实现的是项目特有的部分：Operation 状态机、SPI、Registry、能力选择、插件生命周期、权限检查、结果验证和回放。
+SQLite、配置解析、schema 校验、CLI 等通用问题交给成熟库。Dobby 自己实现的是项目特有的部分：Operation 状态机、SPI、Registry、能力选择、插件生命周期、权限检查、结果验证和回放。
 
 | 领域 | 处理原则 |
 |---|---|
@@ -92,7 +92,7 @@ repo provider 负责 live search/read、工程约定、ignore、内容哈希、d
 
 | 数据 | 唯一所有者 | 存储 |
 |---|---|---|
-| Session（含 Child Session 的 `kind`、`parent_session_id`、`root_session_id`、`branch_of_session_id`）、Message、Run、Invocation、Evidence、Artifact metadata、Registry 元数据、审批与审计；V2 起增加 checkpoint 行 | `agentd` 的 `core/store` | `data/otto.db` |
+| Session（含 Child Session 的 `kind`、`parent_session_id`、`root_session_id`、`branch_of_session_id`）、Message、Run、Invocation、Evidence、Artifact metadata、Registry 元数据、审批与审计；V2 起增加 checkpoint 行 | `agentd` 的 `core/store` | `data/dobby.db` |
 | Artifact 文件 | `agentd` 的 artifact store | `data/artifacts/` |
 | 公共记忆条目、版本、scope、审批状态与撤回记录 | `agentd` 的 `modules/memory` | `data/memory.db` |
 | 仓库文件元数据、内容哈希、FTS5 索引、索引 generation | V0–V1 为 `agentd` 的内置 repo provider；V2 起为 `plugins/repo`，任一时刻仅一个所有者 | `data/repo/index.db` |
@@ -107,11 +107,11 @@ repo 插件按 operation 通过 SPI 返回版本化的 `SearchResult`、`ReadRes
 ## 三、目录骨架
 
 ```
-otto/
+dobby/
 ├── go.mod
 ├── cmd/
 │   ├── agentd/main.go            # daemon 入口
-│   └── otto-eval/main.go         # V1：固定问题集与发布评测门 CLI
+│   └── dobby-eval/main.go         # V1：固定问题集与发布评测门 CLI
 ├── spi/                          # V0 基础 schema；V2 增加插件 SPI
 │   ├── plugin.schema.json       # V2：外部插件 manifest
 │   ├── capability.schema.json   # V2：Agent 可用能力的单一事实源
@@ -154,7 +154,7 @@ otto/
 │   ├── launchd.plist
 │   └── systemd.service
 ├── data/                         # 运行时创建，不提交
-│   ├── otto.db                   # 仅 agentd 打开
+│   ├── dobby.db                   # 仅 agentd 打开
 │   ├── memory.db                 # 仅 modules/memory 打开
 │   ├── artifacts/                # agentd 管理的大结果文件
 │   └── repo/index.db             # V0–V1 内置 provider；V2 起仅 repo 插件打开
@@ -167,7 +167,7 @@ otto/
     └── e2e/                      # V0：加载仓库 → 回答并引用 → 重启恢复
 └── eval/
 │   ├── cases/                    # 固定问题集
-│   ├── baselines/                # V1：WorkBuddy / Otto 已批准基线
+│   ├── baselines/                # V1：WorkBuddy / Dobby 已批准基线
 │   └── gate.yaml                 # V1：零容忍、绝对与相对门槛
 ```
 

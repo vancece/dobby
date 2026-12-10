@@ -14,12 +14,12 @@ import (
 )
 
 func main() {
-	dataDir := env("OTTO_DATA_DIR", "./data")
+	dataDir := env("DOBBY_DATA_DIR", "./data")
 	token, err := os.ReadFile(filepath.Join(dataDir, "gateway.token"))
 	if err != nil {
 		fail("cannot read gateway token (is agentd running?): %v", err)
 	}
-	addr := env("OTTO_ADDR", "127.0.0.1:18741")
+	addr := env("DOBBY_ADDR", "127.0.0.1:18741")
 	if b, err := os.ReadFile(filepath.Join(dataDir, "gateway.addr")); err == nil {
 		addr = strings.TrimSpace(string(b))
 	}
@@ -39,7 +39,7 @@ func main() {
 		fmt.Println(out)
 	case "messages":
 		if len(args) < 2 {
-			fail("usage: otto messages <session_id>")
+			fail("usage: dobby messages <session_id>")
 		}
 		fmt.Println(call(client, base, string(token), "GET", "/sessions/"+args[1]+"/messages", nil))
 	case "ask":
@@ -48,7 +48,7 @@ func main() {
 			args = append(args[:1], args[2:]...)
 		}
 		if len(args) < 3 {
-			fail("usage: otto ask [--stream] <session_id> <question...>")
+			fail("usage: dobby ask [--stream] <session_id> <question...>")
 		}
 		q := strings.Join(args[2:], " ")
 		if stream {
@@ -61,7 +61,7 @@ func main() {
 		fmt.Println(out)
 	case "run":
 		if len(args) < 2 {
-			fail("usage: otto run <run_id>")
+			fail("usage: dobby run <run_id>")
 		}
 		fmt.Println(call(client, base, string(token), "GET", "/runs/"+args[1], nil))
 	default:
@@ -115,7 +115,7 @@ func fail(format string, a ...any) {
 	os.Exit(1)
 }
 func usage() {
-	fmt.Println("usage: otto sessions | new | messages <session_id> | ask <session_id> <question> | run <run_id>")
+	fmt.Println("usage: dobby sessions | new | messages <session_id> | ask <session_id> <question> | run <run_id>")
 	os.Exit(1)
 }
 

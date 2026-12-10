@@ -1,5 +1,5 @@
 /**
- * Otto is a local-first repository agent written in Go.
+ * Dobby is a local-first repository agent written in Go.
  * This package reserves the npm name for a future JS/TS SDK and currently
  * exports project metadata only.
  * Canonical scoped name: @otto-agent/otto-core

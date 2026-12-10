@@ -14,11 +14,11 @@ import (
 // TestV0RetrievalProbes runs the same probe set as eval/README.md against the
 // production repo provider, so contract changes are caught by regressions.
 func TestV0RetrievalProbes(t *testing.T) {
-	root := os.Getenv("OTTO_TEST_REPO")
-	if root == "" || os.Getenv("OTTO_TEST_FULL_PROBES") != "1" {
-		t.Skip("set OTTO_TEST_REPO and OTTO_TEST_FULL_PROBES=1 to run the full probe suite; the 40k-file index is slow on pure-Go SQLite, use tools/probe for the baseline")
+	root := os.Getenv("DOBBY_TEST_REPO")
+	if root == "" || os.Getenv("DOBBY_TEST_FULL_PROBES") != "1" {
+		t.Skip("set DOBBY_TEST_REPO and DOBBY_TEST_FULL_PROBES=1 to run the full probe suite; the 40k-file index is slow on pure-Go SQLite, use tools/probe for the baseline")
 	}
-	db := os.Getenv("OTTO_TEST_INDEX")
+	db := os.Getenv("DOBBY_TEST_INDEX")
 	if db == "" {
 		db = filepath.Join(t.TempDir(), "index.db")
 	}

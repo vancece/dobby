@@ -1,6 +1,6 @@
-# Otto · 版本路线与验收
+# Dobby · 版本路线与验收
 
-> Otto 文档集 · 索引见 [README.md](./README.md)
+> Dobby 文档集 · 索引见 [README.md](./README.md)
 
 开发顺序遵循“可信运行 → 领域优势 → 能力扩展 → 个人连续性 → 多方协作”：先把单 Agent 运行与基础仓库检索做稳，再证明 owner 路由和规则体系确实提高 Genie 排障质量，然后开放插件、记忆与协作。每个版本都应具备独立使用价值；后续版本需保持 Session 状态所有权、CapabilityDefinition 和 Run 记录语义的兼容性。
 
@@ -71,7 +71,7 @@ route 低置信时能安全收窄或拒答；历史架构不能冒充当前 owne
 - Inspector 四态、S0 可信插件策略、output/evidence 验证；
 - echo Tool fixture 与 repo 外部插件走同一 SPI；崩溃、超时、停止和版本回滚；
 - Agent 版本绑定、Run capability snapshot、Run step checkpoint 与中断恢复；
-- 复用 V1 `otto-eval` suite 作为能力变更发布门；增加“是否值得委派、子结果是否被采纳、是否减少父上下文噪声”的用例；
+- 复用 V1 `dobby-eval` suite 作为能力变更发布门；增加“是否值得委派、子结果是否被采纳、是否减少父上下文噪声”的用例；
 - Room / Session 架构契约测试，但不实现 Room runtime。
 
 ### 完成条件

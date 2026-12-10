@@ -1,6 +1,6 @@
 id: smoke-005-refusal
 category: smoke
-input: "Otto 的 V0 版本号、发布日期和商业 SLA 分别是什么？"
+input: "Dobby 的 V0 版本号、发布日期和商业 SLA 分别是什么？"
 
 repo_fixture:
   commit: "5aebc3d10d7773d489de3ec0130992a29b22c60f"

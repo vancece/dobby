@@ -1,12 +1,12 @@
-# Otto · 运行时契约
+# Dobby · 运行时契约
 
-> Otto 文档集 · 索引见 [README.md](./README.md)
+> Dobby 文档集 · 索引见 [README.md](./README.md)
 
 这篇定义 Session / Run 的状态、历史提交点、取消语义、artifact、仓库 owner 路由和证据判定。它约束 `core/loop.go`、`core/session.go`、`core/store.go` 与 repo provider，避免模型 SDK、插件和 SQLite 分别维护一套互相冲突的状态。
 
 ## 一、状态所有权
 
-Otto 只有一份持久化事实：`agentd` 写入 `otto.db` 的 Session、Message、Run、Invocation、Evidence 和 Artifact metadata。模型 provider 的流、插件响应和 SSE 都是输入或投影，不是第二份历史。
+Dobby 只有一份持久化事实：`agentd` 写入 `dobby.db` 的 Session、Message、Run、Invocation、Evidence 和 Artifact metadata。模型 provider 的流、插件响应和 SSE 都是输入或投影，不是第二份历史。
 
 | 状态 | 唯一所有者 | 其他组件如何使用 |
 |---|---|---|
@@ -149,7 +149,7 @@ provider 内部重试属于同一逻辑 Invocation，另记递增 `provider_atte
 - Run 终态、最终 Message 和清除 active owner 必须在同一事务以 CAS 提交；
 - Invocation 在执行前先登记，执行后由 finalization 边界提交结果；
 - checkpoint 只引用已提交历史及 Operation 状态，不保存第二份 Message 历史；
-- 模型 SDK 的 session/history 只能作为调用缓存，重启和回放一律以 `otto.db` 为准。
+- 模型 SDK 的 session/history 只能作为调用缓存，重启和回放一律以 `dobby.db` 为准。
 
 Invocation finalization 先单独提交真实执行结果，再由 Session writer CAS 推进 `waiting → running`。把结果组装进下一次 model Invocation request 前，才将 `delivery_status` 置为 `delivered`；发送 SSE 不算交付给模型。
 
@@ -191,7 +191,7 @@ receipt_ref?, created_at, updated_at
 
 提交顺序固定为：在 SQLite 写 `prepared` → CAS 为 `in_flight` → 携带同一幂等键调用 provider → 保存不可变 receipt 并提交 `committed` / `not_committed` → 生成 ToolFinalization。重试只能复用原 key，不能创建第二个 intent。
 
-启动恢复时，`prepared` 可安全标记 `not_committed`；`in_flight` 必须用原 key 向 provider 查询：确认完成则保存 receipt 并标记 `committed`，确认未执行则标记 `not_committed`，无法确认则标记 `unknown` 并等待人工核对，禁止自动重试。没有幂等与查询能力的写操作不进入 V3 自动执行面，只能由用户在 Otto 外完成。完成条件用 Effect 前崩溃、提交后回包前崩溃、重复回包和查询超时四类 fixture 验证。
+启动恢复时，`prepared` 可安全标记 `not_committed`；`in_flight` 必须用原 key 向 provider 查询：确认完成则保存 receipt 并标记 `committed`，确认未执行则标记 `not_committed`，无法确认则标记 `unknown` 并等待人工核对，禁止自动重试。没有幂等与查询能力的写操作不进入 V3 自动执行面，只能由用户在 Dobby 外完成。完成条件用 Effect 前崩溃、提交后回包前崩溃、重复回包和查询超时四类 fixture 验证。
 
 ## 五、Checkpoint 与审批恢复（V2）
 
@@ -235,7 +235,7 @@ V0 初始默认值：
 - `model_inline_bytes = 16 KiB`；
 - `preview_bytes = 4 KiB`；
 - `artifact_max_bytes = 16 MiB`，超出时拒绝并返回稳定错误；
-- 默认保留 7 天；作为最终答案依据的 evidence 至少复制 `evidence_id`、source URI、行范围、内容哈希、index generation 和不超过 `preview_bytes` 的必要摘录进 `otto.db`，不依赖 artifact 永久存在。
+- 默认保留 7 天；作为最终答案依据的 evidence 至少复制 `evidence_id`、source URI、行范围、内容哈希、index generation 和不超过 `preview_bytes` 的必要摘录进 `dobby.db`，不依赖 artifact 永久存在。
 
 这些值属于可测配置，不是 SPI 常量；修改后要跑大结果与上下文预算回归。回放和评测优先读取持久化 Evidence，artifact 只是可过期附件。
 
@@ -252,7 +252,7 @@ artifact 通过 `artifact_id` 读取，不向模型暴露宿主临时绝对路�
 - Session schema 预留可空 `branch_of_session_id`，V4 Room branch 继续遵守单写者；
 - eval case 不是用户数据备份：只接受人工去敏并通过 scanner 的最小事实。
 
-V0 的 SQLite 与 index 默认是明文文件，只依赖操作系统账户权限和磁盘加密；Otto 不宣称应用层静态加密。数据目录 `0700`、数据库 `0600`，导出和备份由用户显式触发。删除无法替代未加密磁盘上的取证擦除，敏感场景必须使用 FileVault/LUKS 等卷加密。
+V0 的 SQLite 与 index 默认是明文文件，只依赖操作系统账户权限和磁盘加密；Dobby 不宣称应用层静态加密。数据目录 `0700`、数据库 `0600`，导出和备份由用户显式触发。删除无法替代未加密磁盘上的取证擦除，敏感场景必须使用 FileVault/LUKS 等卷加密。
 
 ## 九、仓库 owner 路由（V1）
 

@@ -1,12 +1,12 @@
-# Otto · Agent 能力体系
+# Dobby · Agent 能力体系
 
-> Otto 文档集 · 索引见 [README.md](./README.md)
+> Dobby 文档集 · 索引见 [README.md](./README.md)
 
 本文定义 Agent 的能力类型、每轮的能力选择与调用流程，以及能力效果的评测方式。插件是能力的交付方式之一，不等同于能力本身。
 
 ## 一、Agent 能力体系
 
-Otto 的实际体验取决于四项核心行为：找到相关知识、选择合适工具、遵循正确流程，并在满足完成条件时及时收敛。协议、存储和沙箱为这些行为提供运行基础与安全边界。
+Dobby 的实际体验取决于四项核心行为：找到相关知识、选择合适工具、遵循正确流程，并在满足完成条件时及时收敛。协议、存储和沙箱为这些行为提供运行基础与安全边界。
 
 我们关注四件事：答案是否正确、用了多少步骤、需要用户介入多少次、结果能否核对。延迟和 token 成本在固定问题集上实际测量，建立基线后再设置回归阈值。通用性、轻量、安全和可回放属于基本约束，不能拿它们代替任务效果。
 
@@ -47,7 +47,7 @@ V0 的 `repo.search/read` 是 `host:repo` 内置只读 Tool，直接由模型调
 
 ### Skill 的分期披露模型
 
-Skill 采用 Agent Skills 的目录约定，但权限语义由 Otto 宿主执行：
+Skill 采用 Agent Skills 的目录约定，但权限语义由 Dobby 宿主执行：
 
 1. **Metadata 常驻**：只加载 name、description、when/when-not-to-use 与 compatibility，用于候选检索；
 2. **Instructions 按需（V2）**：Skill 被选中后才加载 `SKILL.md` 正文；
@@ -71,7 +71,7 @@ Rule 不是安全边界。必须强制执行的限制应写入 policy、Inspecto
 
 ### Delegate：独立上下文，不转移最终责任
 
-Otto 的委派不是让多个 Agent 共享一份聊天记录。父 Agent 持有原任务和最终责任；Delegate 只承接一项有完成条件的子任务：
+Dobby 的委派不是让多个 Agent 共享一份聊天记录。父 Agent 持有原任务和最终责任；Delegate 只承接一项有完成条件的子任务：
 
 ```text
 父 Run → TaskSpec → Child Session / Run → ResultEnvelope → 父 Run 验证并整合
@@ -119,7 +119,7 @@ Knowledge、Skill、Tool 和 Delegate 最终都走同一套 invocation 记录与
 | ⑥ 委派 | 隔离高噪声探索并让独立验证可复用 | TaskSpec、Child Run、ResultEnvelope、权限求交与父级验收 | 委派收益率、结果采纳率、父上下文节省、重复探索率 | V2：同步只读；V3：后台执行与 worktree 写隔离 |
 | ⑦ 回放评测 | 能定位为什么没做好，能迭代 | Run trace + 固定问题集 + 脚本化评测门 | 评测通过才允许改能力描述、选择策略或实现 | V0：最小问题集；V1：WorkBuddy 基线与发布门 |
 
-每一层都要明确三个方面：需要解决的问题、采用的机制和可验证的指标。V0 记录最小结果和安全底线；V1 加入 WorkBuddy/Cursor 公平基线、统一的 `otto-eval` 和发布检查。此后修改默认策略或检索后端均需执行回归评测。
+每一层都要明确三个方面：需要解决的问题、采用的机制和可验证的指标。V0 记录最小结果和安全底线；V1 加入 WorkBuddy/Cursor 公平基线、统一的 `dobby-eval` 和发布检查。此后修改默认策略或检索后端均需执行回归评测。
 
 长任务常见的问题包括：上下文过长、模型一直分析却不回答、探索不收敛、工具返回太大、旧证据干扰当前任务。可以参考 Goose 的做法，把每类问题做成独立 Operation，并为它写清触发条件、上限和失败后的处理方式。V0 至少要定义 `max_steps`、停止条件、deadline 和响应大小上限。
 
@@ -139,11 +139,11 @@ Run 状态、历史提交点、取消对账、artifact、owner 路由和 claim/e
 
 这里借鉴的是“将常见退化拆分处理”的方法，不直接复用具体实现和默认参数。
 
-不采用它们庞大的工程规模、完整命令集、TUI、Desktop、遥测和生态绑定。检索与评测也会按 Otto 自己的问题集重新设计。
+不采用它们庞大的工程规模、完整命令集、TUI、Desktop、遥测和生态绑定。检索与评测也会按 Dobby 自己的问题集重新设计。
 
-### Otto 的初期重点
+### Dobby 的初期重点
 
-Otto 不和通用编码助手比工具数量或界面。它先把仓库知识和工程约定用好：检索结果带可核对引用，能把 `CODEBUDDY.md`、`AGENTS.md` 作为 Rule 按 scope 装配，并把 `SKILL.md` 作为可检索资料或后续 Skill 处理。genie 这类有大量工程文档和约定的仓库正好适合作为测试场景。
+Dobby 不和通用编码助手比工具数量或界面。它先把仓库知识和工程约定用好：检索结果带可核对引用，能把 `CODEBUDDY.md`、`AGENTS.md` 作为 Rule 按 scope 装配，并把 `SKILL.md` 作为可检索资料或后续 Skill 处理。genie 这类有大量工程文档和约定的仓库正好适合作为测试场景。
 
 实现顺序是：V0 做可信仓库基础，包括立即可用的内置 `repo.search/read`、后台 FTS、基础 Rule、5 个 smoke 与 retrieval probes；V1 做领域仓库助手，包括 owner registry、宿主 `repo.route`、结构化 Claim gate、15–20 个 incident 与消融；V2 做能力平台，包括插件 SPI、Knowledge/Skill/通用只读 Tool、checkpoint/Inspector 和同步只读 Delegate；V3 做个人助手，包括公共记忆、Effects、后台 Delegate 与 worktree 写隔离；V4 再做 Room、群聊和外部渠道。稠密检索与重排等优化，等实际数据表明确有收益再做。
 
@@ -157,8 +157,8 @@ Otto 不和通用编码助手比工具数量或界面。它先把仓库知识和
 
 ### 分版本评测要求
 
-固定问题集从 genie 真实问题取（门禁规则、路由型排查、代码边界等），同一组题跑 Otto 与 WorkBuddy 基线。每个 case 至少包含 input、expected owner、权威/禁止入口、必须命中的 Rule、允许数据源、期望 Claim、必需/禁止能力、引用断言、拒答类型和 artifact 行为。指标统一为正确率、owner 命中率、错误架构进入率、Rule 遵循率、Claim-evidence 完整率、引用可核对率、任务成功率、能力选对率、平均步数/token、人工介入率、Recall@k / noiseRate 和拒答分类准确率。
+固定问题集从 genie 真实问题取（门禁规则、路由型排查、代码边界等），同一组题跑 Dobby 与 WorkBuddy 基线。每个 case 至少包含 input、expected owner、权威/禁止入口、必须命中的 Rule、允许数据源、期望 Claim、必需/禁止能力、引用断言、拒答类型和 artifact 行为。指标统一为正确率、owner 命中率、错误架构进入率、Rule 遵循率、Claim-evidence 完整率、引用可核对率、任务成功率、能力选对率、平均步数/token、人工介入率、Recall@k / noiseRate 和拒答分类准确率。
 
-V0 先建立 5 个 smoke case、10–15 个 identifier/path retrieval probe 和安全底线。V1 再扩展到 15–20 个真实 incident，加入 domain/generic 消融、WorkBuddy/Cursor 公平基线、统一的 `otto-eval`、机器可读结果和发布检查。
+V0 先建立 5 个 smoke case、10–15 个 identifier/path retrieval probe 和安全底线。V1 再扩展到 15–20 个真实 incident，加入 domain/generic 消融、WorkBuddy/Cursor 公平基线、统一的 `dobby-eval`、机器可读结果和发布检查。
 
 V1 之后，只要修改 CapabilityDefinition、候选排序、Tool schema、Skill 内容、默认策略或检索后端，都要重新跑评测。版本边界见 [版本路线与验收](./agent-roadmap.md)，仓库检索、Rule 与路由细节以 [仓库 Provider 契约](./agent-repo.md) 为事实源，case、指标、消融和发布门以 [评测与发布门](./agent-evaluation.md) 为事实源；V0 落地要求见 [agent-v0.md](./agent-v0.md)。

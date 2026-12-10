@@ -69,19 +69,19 @@ type OpenAICompat struct {
 
 func NewOpenAICompat(endpoint, model, key string) *OpenAICompat {
 	if key == "" {
-		key = os.Getenv("OTTO_MODEL_KEY")
+		key = os.Getenv("DOBBY_MODEL_KEY")
 	}
 	hosts := []string{"tokenlink.woa.com"}
-	if extra := os.Getenv("OTTO_MODEL_ALLOWED_HOSTS"); extra != "" {
+	if extra := os.Getenv("DOBBY_MODEL_ALLOWED_HOSTS"); extra != "" {
 		hosts = append(hosts, strings.Split(extra, ",")...)
 	}
 	tr := &http.Transport{MaxIdleConns: 10, IdleConnTimeout: 30 * time.Second}
-	if os.Getenv("OTTO_MODEL_DIRECT") == "1" {
+	if os.Getenv("DOBBY_MODEL_DIRECT") == "1" {
 		// Bypass broken/managed proxies: the egress allowlist above is the policy.
 		tr.Proxy = nil
 	}
 	return &OpenAICompat{Endpoint: endpoint, Model: model, APIKey: key, AllowedHosts: hosts,
-		useCurl: os.Getenv("OTTO_MODEL_USE_CURL") == "1",
+		useCurl: os.Getenv("DOBBY_MODEL_USE_CURL") == "1",
 		client:  &http.Client{Timeout: 120 * time.Second, Transport: tr}}
 }
 

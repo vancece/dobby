@@ -1,6 +1,6 @@
-# Otto · SPI 与插件协议
+# Dobby · SPI 与插件协议
 
-> Otto 文档集 · 索引见 [README.md](./README.md)
+> Dobby 文档集 · 索引见 [README.md](./README.md)
 
 这篇记录跨进程插件真正需要遵守的协议，包括五份 schema、调用格式、进程生命周期和能力筛选规则。V0 已有固定的内置 `repo.search/read` Tool，V1 增加宿主 `repo.route`；外部插件 / SPI、Skill / 通用只读 Tool、Inspector、checkpoint 与同步只读 Delegate 从 V2 开始。公共记忆和后台 Delegate / worktree 从 V3 开始；远程 identity、Room 与 Channel 从 V4 开始。安全规则见 [agent-security.md](./agent-security.md)，仓库 Tool 与索引见 [agent-retrieval.md](./agent-retrieval.md)。
 
@@ -200,9 +200,9 @@ V2 每个 `plugin id@version` 最多一个宿主进程，且该进程 **单路�
 
 #### 与 MCP 的关系
 
-Otto SPI 不等同于 MCP，`agentd` 也不是 MCP server。MCP 主要定义模型与工具之间的调用方式；Otto SPI 定义宿主与插件之间的管理协议，并额外处理插件版本、manifest 哈希、安全等级和审批。
+Dobby SPI 不等同于 MCP，`agentd` 也不是 MCP server。MCP 主要定义模型与工具之间的调用方式；Dobby SPI 定义宿主与插件之间的管理协议，并额外处理插件版本、manifest 哈希、安全等级和审批。
 
-MCP server 可以包装成一种 `tool` 插件接入 Otto。只有 Capability Registry 中允许模型看到的部分，才会进一步变成模型工具或 Skill。
+MCP server 可以包装成一种 `tool` 插件接入 Dobby。只有 Capability Registry 中允许模型看到的部分，才会进一步变成模型工具或 Skill。
 
 进程退出就是 V2 的健康信号；不实现独立心跳。崩溃后本次调用按上文完成 Invocation finalization 并记录审计，不自动重启，下一次显式调用可重新拉起。V2 不实现协议级流式传输、复杂背压、远程 HTTP 插件、自动重试、热升级迁移或通用资源调度；这些能力只有出现真实场景后才进入后续版本。
 
@@ -386,7 +386,7 @@ V3 先实现下面五个动作：
 
 V3 scope 只做 `project` 与 `global`，每条必须包含 `source`、`author`、`created_at`、`version`、`status` 和可选 `expires_at`。自动提炼、Agent 私有长期记忆、冲突合并、遗忘评分、verifier 和批量治理按真实数据逐项后置。
 
-OpenHarness 的 memory 模块可以参考：它区分 private、project、team 三种范围，记录来源、版本、过期时间和替代关系，也检查密钥与路径逃逸。其 `supersedes` 主要是 metadata，Otto 必须自行实现查询过滤、撤回与冲突语义，不能假定上游已经强制替代。Otto 使用 SQLite，不直接复用其 Markdown 存储。Goose 的结构化摘要与 OpenHarness 的 microcompact 值得参考；Goose 的 `remember/retrieve/remove` 接口没有 scope、版本和审批，因此不能直接作为 Otto 的公共记忆方案。
+OpenHarness 的 memory 模块可以参考：它区分 private、project、team 三种范围，记录来源、版本、过期时间和替代关系，也检查密钥与路径逃逸。其 `supersedes` 主要是 metadata，Dobby 必须自行实现查询过滤、撤回与冲突语义，不能假定上游已经强制替代。Dobby 使用 SQLite，不直接复用其 Markdown 存储。Goose 的结构化摘要与 OpenHarness 的 microcompact 值得参考；Goose 的 `remember/retrieve/remove` 接口没有 scope、版本和审批，因此不能直接作为 Dobby 的公共记忆方案。
 
 ### 能力资格与作用域
 

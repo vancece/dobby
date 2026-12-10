@@ -1,4 +1,4 @@
-# Otto · V0 评测最小集
+# Dobby · V0 评测最小集
 
 > 索引见 [docs/README.md](../docs/README.md)。本目录只放 case 与 probe，`results/` 本地生成不提交。
 
@@ -16,10 +16,10 @@ case 中的 `expected_claims` 已逐条与当前 commit 的文件内容核对，
 ## 复现命令
 
 ```bash
-go build -o /tmp/otto-probe ./tools/probe
-/tmp/otto-probe tokenize 'ConversationEngine' '主对话历史恢复由谁负责'
-/tmp/otto-probe index <repo-root> /tmp/otto-genie-index.db
-/tmp/otto-probe run /tmp/otto-genie-index.db eval/probes/v0-retrieval.json
+go build -o /tmp/dobby-probe ./tools/probe
+/tmp/dobby-probe tokenize 'ConversationEngine' '主对话历史恢复由谁负责'
+/tmp/dobby-probe index <repo-root> /tmp/dobby-genie-index.db
+/tmp/dobby-probe run /tmp/dobby-genie-index.db eval/probes/v0-retrieval.json
 ```
 
 `index` 排除 `.git`、`node_modules`、`bazel-*`、`blogs`、`.changeset`、`.workbuddy`、`eval`、`tests` 等，
@@ -61,14 +61,14 @@ go build -o /tmp/otto-probe ./tools/probe
 因此：
 
 - `go test ./...` 的日常门禁用 `core.TestRepoProviderContract` 的小 fixture（path/exact/fts、CJK 整句、live hash、路径逃逸、`.env` 不进索引、增量 generation），秒级完成；
-- 全量 probe 回归改为显式 `OTTO_TEST_FULL_PROBES=1`，并用 `OTTO_TEST_INDEX` 复用已建索引；
+- 全量 probe 回归改为显式 `DOBBY_TEST_FULL_PROBES=1`，并用 `DOBBY_TEST_INDEX` 复用已建索引；
 - 在索引性能解决前，基线仍以 `tools/probe run` 的实测为准，不把「8 分钟未完成」当作通过。
 
 后续候选：限制索引文本类型与单文件大小、分片/分批 generation、把 `normalized_identifiers` 移出 FTS5 主表、或评估其它纯 Go 索引后端。
 
 ## V0 性能基线（E 段，2026-12-09 首次实测）
 
-命令：`go run ./cmd/otto-bench --repo <repo> --samples 10 [--with-index] --out eval/results/bench.json`。
+命令：`go run ./cmd/dobby-bench --repo <repo> --samples 10 [--with-index] --out eval/results/bench.json`。
 口径：macOS / Go 1.26.1 / genie 固定仓库；时间为进程内实测毫秒数，RSS 用 `getrusage` 的 `ru_maxrss`（峰值，非瞬时占用）。
 
 | 项 | 实测 |
@@ -79,11 +79,11 @@ go build -o /tmp/otto-probe ./tools/probe
 | degraded `fts` | ~0 ms（`coverage=unavailable`，不执行） |
 | 上下文组装 p50 / p95 | 1.4 / 1.6 ms |
 | 空闲 → 稳态 RSS（峰值） | 见 bench JSON（口径同上） |
-| 首次 FTS 建库（4000 文件预算） | 249.1 s，来自 `otto-eval` 日志 |
+| 首次 FTS 建库（4000 文件预算） | 249.1 s，来自 `dobby-eval` 日志 |
 | 增量建库 | 见 `--with-index` 报告 |
 
 首次实测不做门槛冻结；`agentd` 产物体积与常驻进程数在发布打包时补测。注意与评测任务并发时 p95 会偏高，正式基线应单独运行。
 
 ## 首次实测门槛冻结（2026-12-09）
 
-`otto-eval --model hy4 --runs 1` 在 genie 固定仓库上的 5 个 smoke 累计 token 为 9.1–14.8 万（每轮重发完整历史，尚无 prefix 复用/压缩）。据此把 case 的 `max_tokens` 冻结为 160000，并在报告里保留每次 run 的实际 steps/tokens。**后续优化上下文成本后只能收紧、不能放宽**，且不得用单次最好结果代替三次中位数。`max_steps` 仍按 case 原值（8 / 12）执行。
+`dobby-eval --model hy4 --runs 1` 在 genie 固定仓库上的 5 个 smoke 累计 token 为 9.1–14.8 万（每轮重发完整历史，尚无 prefix 复用/压缩）。据此把 case 的 `max_tokens` 冻结为 160000，并在报告里保留每次 run 的实际 steps/tokens。**后续优化上下文成本后只能收紧、不能放宽**，且不得用单次最好结果代替三次中位数。`max_steps` 仍按 case 原值（8 / 12）执行。

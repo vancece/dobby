@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/vancece/otto/spi/agent.schema.json",
-  "title": "Otto Agent config (Configuration Entity, not a Capability)",
+  "$id": "https://github.com/vancece/dobby-agent/spi/agent.schema.json",
+  "title": "Dobby Agent config (Configuration Entity, not a Capability)",
   "type": "object",
   "required": ["id", "version"],
   "properties": {

@@ -104,7 +104,7 @@
     },
     {
       "id": "fts-absent-identifier",
-      "query": "otto_capability_snapshot_v9",
+      "query": "dobby_capability_snapshot_v9",
       "mode": "fts",
       "expected": [],
       "forbidden": []

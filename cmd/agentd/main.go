@@ -10,20 +10,20 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/vancece/otto/core"
+	"github.com/vancece/dobby-agent/core"
 )
 
 func main() {
-	dataDir := env("OTTO_DATA_DIR", "./data")
-	repoRoot := env("OTTO_REPO_ROOT", ".")
-	addr := env("OTTO_ADDR", "127.0.0.1:18741")
-	endpoint := env("OTTO_MODEL_ENDPOINT", "https://tokenlink.woa.com/openapi/v1/chat/completions")
-	model := env("OTTO_MODEL", "hy4")
+	dataDir := env("DOBBY_DATA_DIR", "./data")
+	repoRoot := env("DOBBY_REPO_ROOT", ".")
+	addr := env("DOBBY_ADDR", "127.0.0.1:18741")
+	endpoint := env("DOBBY_MODEL_ENDPOINT", "https://tokenlink.woa.com/openapi/v1/chat/completions")
+	model := env("DOBBY_MODEL", "hy4")
 
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		log.Fatal(err)
 	}
-	store, err := core.OpenStore(filepath.Join(dataDir, "otto.db"))
+	store, err := core.OpenStore(filepath.Join(dataDir, "dobby.db"))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func main() {
 	}
 
 	var provider core.ModelProvider = &core.StubModel{}
-	if key := os.Getenv("OTTO_MODEL_KEY"); key != "" {
+	if key := os.Getenv("DOBBY_MODEL_KEY"); key != "" {
 		provider = core.NewOpenAICompat(endpoint, model, key)
 		fmt.Println("cloud model enabled (explicit opt-in)")
 	} else {
@@ -53,7 +53,7 @@ func main() {
 	// Background FTS build never blocks the first answer.
 	repo.IndexAsync()
 
-	fmt.Printf("otto agentd listening on %s (repo readiness=%s)\n", addr, repo.Readiness())
+	fmt.Printf("dobby agentd listening on %s (repo readiness=%s)\n", addr, repo.Readiness())
 	fmt.Printf("token file: %s\n", filepath.Join(dataDir, "gateway.token"))
 
 	bound, err := gw.Start()

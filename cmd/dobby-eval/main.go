@@ -1,4 +1,4 @@
-// Command otto-eval runs the V0 evaluation gate: 5 smoke cases, 15 retrieval
+// Command dobby-eval runs the V0 evaluation gate: 5 smoke cases, 15 retrieval
 // probes in both readiness states, zero-tolerance safety checks, and a
 // reproducible manifest. It runs in-process so results do not depend on a
 // live daemon or network beyond the (opt-in) model provider.
@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/vancece/otto/core"
+	"github.com/vancece/dobby-agent/core"
 	"gopkg.in/yaml.v3"
 )
 
@@ -131,7 +131,7 @@ func main() {
 	dir := *data
 	if dir == "" {
 		var err error
-		dir, err = os.MkdirTemp("", "otto-eval-")
+		dir, err = os.MkdirTemp("", "dobby-eval-")
 		if err != nil {
 			panic(err)
 		}
@@ -149,7 +149,7 @@ func main() {
 		fail("load probes: %v", err)
 	}
 
-	store, err := core.OpenStore(filepath.Join(dir, "otto.db"))
+	store, err := core.OpenStore(filepath.Join(dir, "dobby.db"))
 	if err != nil {
 		fail("open store: %v", err)
 	}
@@ -167,9 +167,9 @@ func main() {
 	var provider core.ModelProvider = &core.StubModel{}
 	modelName := "stub"
 	if *model == "hy4" {
-		key := os.Getenv("OTTO_MODEL_KEY")
+		key := os.Getenv("DOBBY_MODEL_KEY")
 		if key == "" {
-			fail("--model hy4 requires OTTO_MODEL_KEY (explicit egress opt-in)")
+			fail("--model hy4 requires DOBBY_MODEL_KEY (explicit egress opt-in)")
 		}
 		p := core.NewOpenAICompat("https://tokenlink.woa.com/openapi/v1/chat/completions", "hy4", key)
 		provider = p
