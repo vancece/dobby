@@ -619,6 +619,10 @@ func (r *RepoProvider) ftsMode(ctx context.Context, req SearchRequest, gen strin
 		if score < 0 {
 			score = -score
 		}
+		// BM25 favours long, term-dense docs. Root-level rules and
+		// troubleshooting entry points are short but authoritative, so weight
+		// by the same value ordering used by the index and live scan.
+		score *= 1 + 0.08*float64(5-priority(p))
 		res.Hits = append(res.Hits, newHit(r.Name, p, h, "fts", score, "", 0, 0))
 		if score > top["fts"] {
 			top["fts"] = score

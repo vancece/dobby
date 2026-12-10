@@ -106,3 +106,20 @@ go build -o /tmp/dobby-probe ./tools/probe
 | 首次建库 | 80.5 s | 141.5 s |
 
 已知未收敛：FTS 的 OR 回退 noiseRate 仍 0.642，exact 命中集噪声 0.676/0.804（Recall 达标但排序不够纯）。
+
+## FTS 排序加权（2026-12-10 第二轮）
+
+诊断：权威文档 `WORKBUDDY-TROUBLESHOOTING.md` 在 `conversation AND engine` 的 BM25 结果里是 **rank 18**（score 7.666），并非 AND 无结果回退 OR；是取前 10 时被截断。BM25 偏好词频高的长架构文档，根级排查入口文档短而权威。
+
+改动：`ftsMode` 把 bm25 乘以 `1 + 0.08*(5-priority(path))`，与索引、live scan 共用同一套价值排序。
+
+实测（同一 6000 文件索引、同一 15 条 probe、k=10）：
+
+| 指标 | 加权前 | 加权后 |
+|---|---|---|
+| fts Recall@10 | 0.300 | **0.400** |
+| fts MRR | 0.300 | 0.317 |
+| fts noiseRate | 0.642 | 0.632 |
+| 总 Recall@10 | 0.533 | **0.600** |
+
+未收敛：fts 与 exact 的 noiseRate 仍 0.632 / 0.804，主因是 case 的 `expected` 只列一个权威文件，相邻的相关证据都算噪声。
