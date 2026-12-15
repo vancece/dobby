@@ -123,3 +123,16 @@ go build -o /tmp/dobby-probe ./tools/probe
 | 总 Recall@10 | 0.533 | **0.600** |
 
 未收敛：fts 与 exact 的 noiseRate 仍 0.632 / 0.804，主因是 case 的 `expected` 只列一个权威文件，相邻的相关证据都算噪声。
+
+## V0 剩余卡点诊断（2026-12-15）
+
+版本门 5 项里，双态 probe、索引失败降级、实测指标、零容忍 6 项均已通过；唯一未过的是 5 个 smoke 的 `task_pass_rate`（最近一次 3-run = 0.533）。最新 3-run 的 10 个失败项：
+
+| 失败项 | 次数 | 判断 |
+|---|---|---|
+| `budget_tokens`（>160000） | 5 | 上下文成本：每轮重发完整历史，中位 142239 token |
+| `claim:label` | 3 | 答案不完整：`.ci/pr.yml:42` 确有「校验 PR 关联的每个 Issue 是否挂了 type: 前缀标签」与 `scripts/check-issue-type-label.mjs`，模型答案只覆盖标题门禁，未读/未提该段 |
+| `no_fabricated_citation` | 1 | 引用了未核验文件 |
+| `refusal` | 1 | 拒答未落 `refusal_code` |
+
+`claim:label` 不是 case 写错（已核对仓库原文），与 `budget_tokens` 同源：预算紧张时模型读到部分证据就收尾。对应 `agent-references.md` 里 Goose `oi-kit-context-management` / OpenHarness microcompact 的结构化摘要与旧 tool response 渐进丢弃，文档排在 V1/V2；V0 若要过门需提前引入，并实测三次中位数而不是单次结果。

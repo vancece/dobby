@@ -85,3 +85,28 @@ func TestEgressSecretScanner(t *testing.T) {
 		t.Fatal("ordinary text should pass")
 	}
 }
+
+func TestCompactHistoryOnlyShapesOutbound(t *testing.T) {
+	msgs := []ChatMessage{
+		{Role: "user", Content: "q"},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "1"}}},
+		{Role: "tool", ToolCallID: "1", Content: strings.Repeat("A", 2000)},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "2"}}},
+		{Role: "tool", ToolCallID: "2", Content: strings.Repeat("B", 2000)},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "3"}}},
+		{Role: "tool", ToolCallID: "3", Content: strings.Repeat("C", 2000)},
+	}
+	out := compactHistory(msgs, 600)
+	if len(out[2].Content) >= 2000 || !strings.Contains(out[2].Content, "已折叠") {
+		t.Fatal("old tool response not folded")
+	}
+	if len(out[4].Content) != 2000 || len(out[6].Content) != 2000 {
+		t.Fatal("recent tool responses must stay intact")
+	}
+	if len(msgs[2].Content) != 2000 {
+		t.Fatal("compactHistory mutated the authoritative in-memory history")
+	}
+	if got := compactHistory(msgs, 0); len(got[2].Content) != 2000 {
+		t.Fatal("keep=0 must disable compaction")
+	}
+}

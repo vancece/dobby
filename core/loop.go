@@ -16,17 +16,22 @@ const maxRunDuration = 5 * time.Minute
 const maxToolResultChars = 20_000
 
 type Engine struct {
-	Store     *Store
-	Repo      *RepoProvider
-	Model     ModelProvider
-	Artifact  *ArtifactStore
-	MaxSteps  int
-	Events    func(runID, event string, payload any)
-	eventHook func(event string, payload any)
+	Store       *Store
+	Repo        *RepoProvider
+	Model       ModelProvider
+	Artifact    *ArtifactStore
+	MaxSteps    int
+	CompactKeep int
+	Events      func(runID, event string, payload any)
+	eventHook   func(event string, payload any)
 }
 
 func NewEngine(store *Store, repo *RepoProvider, model ModelProvider, artifacts *ArtifactStore) *Engine {
-	return &Engine{Store: store, Repo: repo, Model: model, Artifact: artifacts}
+	keep := 600
+	if v := os.Getenv("DOBBY_COMPACT_KEEP"); v != "" {
+		fmt.Sscanf(v, "%d", &keep)
+	}
+	return &Engine{Store: store, Repo: repo, Model: model, Artifact: artifacts, CompactKeep: keep}
 }
 
 func (e *Engine) emit(runID, event string, payload any) {
@@ -148,7 +153,7 @@ func (e *Engine) RunWithEvents(ctx context.Context, sessionID, content, clientRe
 		steps++
 		e.emit(run.ID, "progress", map[string]any{"step": steps, "attempt": 1})
 		remaining := limit - steps
-		turnMsgs := msgs
+		turnMsgs := compactHistory(msgs, e.CompactKeep)
 		// A compact budget projection only near the end. A per-turn status block
 		// was measured to make things worse (more tokens, more repeated calls).
 		if remaining <= 3 {
@@ -169,7 +174,7 @@ func (e *Engine) RunWithEvents(ctx context.Context, sessionID, content, clientRe
 				}
 			}
 			b.WriteString("Use these to answer, citing exact file paths and line numbers. A search coverage of partial/unavailable is expected on a large repo; state the limitation if relevant, but do not claim evidence is insufficient when verified evidence exists above.\n")
-			req.Messages = append(append([]ChatMessage{}, msgs...), ChatMessage{Role: "user", Content: b.String()})
+			req.Messages = append(compactHistory(msgs, e.CompactKeep), ChatMessage{Role: "user", Content: b.String()})
 		}
 		if err := e.Store.Transition(run.ID, "running", "waiting", strPtrModel()); err != nil {
 			_ = e.Store.FailRun(run.ID, sessionID, err.Error())
@@ -459,4 +464,35 @@ func soundsLikeRefusal(s string) bool {
 		}
 	}
 	return false
+}
+
+// compactHistory folds tool responses older than the last two tool turns.
+// It only shapes the outbound model request: SQLite Message/Evidence remain
+// the single source of truth, so a re-read can always recover full content.
+// Set DOBBY_COMPACT_KEEP=0 to disable.
+func compactHistory(msgs []ChatMessage, keep int) []ChatMessage {
+	if keep <= 0 {
+		return msgs
+	}
+	cut, turns := -1, 0
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "assistant" && len(msgs[i].ToolCalls) > 0 {
+			turns++
+			if turns >= 2 {
+				cut = i
+				break
+			}
+		}
+	}
+	if cut < 0 {
+		return msgs
+	}
+	out := append([]ChatMessage{}, msgs...)
+	for i := 0; i < cut; i++ {
+		if out[i].Role == "tool" && len(out[i].Content) > keep {
+			out[i].Content = out[i].Content[:keep] +
+				"\n[旧工具结果已折叠；如需完整内容请用 repo_read 重新读取]"
+		}
+	}
+	return out
 }
