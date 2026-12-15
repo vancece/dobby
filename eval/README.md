@@ -136,3 +136,19 @@ go build -o /tmp/dobby-probe ./tools/probe
 | `refusal` | 1 | 拒答未落 `refusal_code` |
 
 `claim:label` 不是 case 写错（已核对仓库原文），与 `budget_tokens` 同源：预算紧张时模型读到部分证据就收尾。对应 `agent-references.md` 里 Goose `oi-kit-context-management` / OpenHarness microcompact 的结构化摘要与旧 tool response 渐进丢弃，文档排在 V1/V2；V0 若要过门需提前引入，并实测三次中位数而不是单次结果。
+
+## 反例：probe 提升与最终质量负相关（2026-12-15）
+
+`b9b60ed` 给 FTS bm25 乘 `1+0.08*(5-priority)`，stub probe 的 indexed 总 Recall@10 从 0.533 升到 0.600、fts 0.300→0.400。但同一套 3-run 云模型门：
+
+| 指标 | 加权前 (12-10) | 加权后 (12-15) |
+|---|---|---|
+| task_pass_rate | 0.533 | **0.267** |
+| mean / median tokens | 131188 / 142239 | 138812 / **150402** |
+| `budget_tokens` 失败 | 5 | **6** |
+
+逐 case 通过率全线下降（001 0/3、其余各 1/3）。推断：加权后 FTS 把更多"权威"文档送进前 10，模型读了更多/更长内容，token 上升、超预算与答案不完整同时增多。**probe 指标衡量检索层，不能替代 5 个 smoke 的 task_pass**；已回退该乘数，保留 priority 价值排序、indexed exact 与 floor 0.5。
+
+## 上下文压缩（同日）
+
+`core/loop.go` 增加 `compactHistory`：折叠两轮前的 tool response 到 600 字符，只裁剪发给模型的请求，SQLite Message/Evidence 仍为唯一真源；`DOBBY_COMPACT_KEEP=0` 可关闭。对应 `agent-references.md` 中 Goose `oi-kit-context-management` / OpenHarness microcompact 的"渐进丢弃旧 tool response"。方向性验证用 `--model hy4 --runs 1`，正式结论仍需 3-run 中位数。
