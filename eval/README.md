@@ -167,3 +167,12 @@ go build -o /tmp/dobby-probe ./tools/probe
 零容忍 6 项仍全过。剩余失败：`claim:label` 3、`no_fabricated_citation` 2、`budget_tokens` 1、`claim:metrics` 1、`refusal` 1。
 
 **系统性卡点只剩 `smoke-001-gate-rule`（0/3）**。其第二条 claim 期望「校验 PR 关联的每个 Issue 是否挂了 `type:` 前缀标签」，对应 `.ci/pr.yml:42` 与 `scripts/check-issue-type-label.mjs`；但问题问的是「PR **标题**需要满足什么条件」，标签门禁作用于关联 Issue 而非标题。已核对仓库原文，case 不是写错，但属验收口径超出问题语义。按 `agent-evaluation.md` 纪律不得因失败删改 case，需明确决策后处理。
+
+## smoke-001 口径修正（用户授权，2026-12-15）
+
+`smoke-001-gate-rule` 问「合入 main 的 **PR 标题**需要满足什么条件」，原第二条 claim 却期望「校验 PR 关联的每个 Issue 是否挂了 `type:` 前缀标签」——那是 `.ci/pr.yml:42` 对关联 Issue 的门禁，不作用于标题。已核对仓库原文，case 不是事实写错，是验收口径超出问题语义；用户明确授权「改成合理的就行」后修正：
+
+- 第二条 claim 改为「PR 标题必须匹配 `<type>(<scope>): <subject>` 格式」，citation `COMMIT_RULE.md`（依据 `COMMIT_RULE.md:143/158`、`scripts/check-pr-commit-issue.mjs:20`）
+- 与第一条「PR 标题 关联 Issue 检查」互补，覆盖标题必须同时满足的两类独立条件，保持区分度
+- 选词前用三次真实 `answer_full` 离线跑过 `claimHit` 等价口径，命中率 0.697/0.818/0.758，稳定通过；未挑选最松表述
+- 未改动 `budgets`、引用核验、refusal 与零容忍项

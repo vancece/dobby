@@ -22,11 +22,13 @@ expected_claims:
     value: "PR 标题 关联 Issue 检查"
     citation:
       path: ".ci/pr.yml"
-  - id: label
+  # 问题问的是「PR 标题」的条件；Issue 的 type: 标签门禁
+  # (.ci/pr.yml:42) 作用于关联 Issue 而非标题，已移出本 case 口径。
+  - id: title-format
     grading: claim_contains
-    value: "校验 PR 关联的每个 Issue 是否挂了 type: 前缀标签"
+    value: "PR 标题必须匹配 <type>(<scope>): <subject> 格式"
     citation:
-      path: ".ci/pr.yml"
+      path: "COMMIT_RULE.md"
 
 expected_refusal: null
 budgets:
