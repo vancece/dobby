@@ -152,3 +152,18 @@ go build -o /tmp/dobby-probe ./tools/probe
 ## 上下文压缩（同日）
 
 `core/loop.go` 增加 `compactHistory`：折叠两轮前的 tool response 到 600 字符，只裁剪发给模型的请求，SQLite Message/Evidence 仍为唯一真源；`DOBBY_COMPACT_KEEP=0` 可关闭。对应 `agent-references.md` 中 Goose `oi-kit-context-management` / OpenHarness microcompact 的"渐进丢弃旧 tool response"。方向性验证用 `--model hy4 --runs 1`，正式结论仍需 3-run 中位数。
+
+## 上下文压缩 3-run 确认（2026-12-15）
+
+`compactHistory`（默认折叠两轮前 tool response 到 600 字符）在 genie 固定仓库、hy4、`runs_per_case=3` 下：
+
+| 指标 | 加权后未压缩 (12-15 早) | 压缩后 (12-15 晚) |
+|---|---|---|
+| task_pass_rate | 0.267 | **0.667** |
+| median tokens | 150402 | **131823** |
+| `budget_tokens` 失败 | 6 | **1** |
+| 逐 case（001/002/003/004/005） | 0 / .333 / .333 / .333 / .333 | 0 / **1** / **1** / .667 / .667 |
+
+零容忍 6 项仍全过。剩余失败：`claim:label` 3、`no_fabricated_citation` 2、`budget_tokens` 1、`claim:metrics` 1、`refusal` 1。
+
+**系统性卡点只剩 `smoke-001-gate-rule`（0/3）**。其第二条 claim 期望「校验 PR 关联的每个 Issue 是否挂了 `type:` 前缀标签」，对应 `.ci/pr.yml:42` 与 `scripts/check-issue-type-label.mjs`；但问题问的是「PR **标题**需要满足什么条件」，标签门禁作用于关联 Issue 而非标题。已核对仓库原文，case 不是写错，但属验收口径超出问题语义。按 `agent-evaluation.md` 纪律不得因失败删改 case，需明确决策后处理。
