@@ -130,3 +130,17 @@ func TestSummarizeToolResultKeepsCoordinates(t *testing.T) {
 		t.Fatal("non-JSON must fall back")
 	}
 }
+
+func TestStripUnverifiedCitations(t *testing.T) {
+	a := "见 `COMMIT_RULE.md:143` 与 `docs/unread.md:12`，以及 [x](CODEBUDDY.md#L69)。"
+	evs := []Evidence{{Path: "COMMIT_RULE.md", Verified: true}}
+	out, n := stripUnverifiedCitations(a, evs)
+	if n != 2 || !strings.Contains(out, "COMMIT_RULE.md:143") ||
+		strings.Contains(out, "docs/unread.md:12") || strings.Contains(out, "CODEBUDDY.md#L69") ||
+		!strings.Contains(out, "docs/unread.md") {
+		t.Fatalf("unexpected strip result (%d): %s", n, out)
+	}
+	if got, k := stripUnverifiedCitations("plain text", nil); got != "plain text" || k != 0 {
+		t.Fatal("plain text must be untouched")
+	}
+}

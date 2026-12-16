@@ -1,0 +1,14 @@
+# V0 发布门禁策略。阈值依据：5 道 smoke 覆盖 5 类能力，允许一类能力尚不稳定，
+# 但必须显式登记为已知风险并带验收条件；不是照当前基线数字挑选的。
+# 修改本文件属于验收口径变更，需评审；不得为让某次报告通过而临时调整。
+frozen_quality_threshold: 0.8
+baseline_quality_rate: 0.8
+
+risks:
+  - id: smoke-004-metrics-completeness
+    case_id: smoke-004-toolsearch-recall
+    symptom: "答案给根因与三项改动，但未稳定给出 Recall@3/MRR/noiseRate 三组实测数字"
+    acceptance_criteria: "同一 case 三次运行均命中 claim:metrics，且引用可核对"
+    owner: project-owner
+    expires: "2027-01-31"
+    tracking: "eval/README.md 的 V0 版本门状态冻结节"

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -270,6 +271,14 @@ func (e *Engine) RunWithEvents(ctx context.Context, sessionID, content, clientRe
 	if unverified && refusal == "" {
 		refusal = "search_incomplete"
 		answer += "\n（部分引用未能通过 live hash 核验，结论不作为确定性结论。）"
+	}
+	// D6/D7: a line-numbered reference is a claim that the file and its hash
+	// were verified. Strip the line suffix for paths with no verified evidence
+	// rather than letting an unverifiable citation reach the user.
+	var stripped int
+	answer, stripped = stripUnverifiedCitations(answer, usedEvidence)
+	if stripped > 0 {
+		_ = e.Store.Audit(run.ID, 1, "unverified_citation_stripped", fmt.Sprintf("count=%d", stripped))
 	}
 	if cur, err := e.Store.GetRun(run.ID); err == nil && cur.Status != "cancelling" && cur.Status != "cancelled" {
 		if err := e.Store.AppendAssistant(run.ID, sessionID, answer, steps, tokens, refusal); err != nil {
@@ -562,4 +571,27 @@ func summarizeToolResult(content string, keep int) (string, bool) {
 		return m
 	}())
 	return string(b), true
+}
+
+var citePattern = regexp.MustCompile(`([A-Za-z0-9_./-]+\.(?:md|yml|yaml|ts|tsx))(?::\d+(?:-\d+)?|#L\d+)`)
+
+// stripUnverifiedCitations keeps verified citations intact and downgrades
+// unverified ones to a plain path mention (no line range, no #L anchor).
+func stripUnverifiedCitations(answer string, evs []Evidence) (string, int) {
+	known := map[string]bool{}
+	for _, e := range evs {
+		if e.Verified {
+			known[filepath.Base(e.Path)] = true
+		}
+	}
+	n := 0
+	out := citePattern.ReplaceAllStringFunc(answer, func(m string) string {
+		sub := citePattern.FindStringSubmatch(m)
+		if len(sub) > 1 && known[filepath.Base(sub[1])] {
+			return m
+		}
+		n++
+		return sub[1]
+	})
+	return out, n
 }

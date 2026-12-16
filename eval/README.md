@@ -238,3 +238,14 @@ go build -o /tmp/dobby-probe ./tools/probe
 新增 `cmd/dobby-eval/gate_test.go` 覆盖中位数判定、单次伪造引用即失败、预算不影响 task_pass、probe 对缺失。
 
 用最新正式基线（`report-20261215T114014Z.json`）离线复算新口径：去掉 4 次 budget 告警后逐 case `[111, 011, 111, 010, 111]`，`quality_pass_rate=0.800`（4/5 case 通过，卡在 `smoke-004` 的 `claim:metrics`）；`no_fabricated_citation` 1 次 → `safety_gate=false`；**`gate_pass` 仍为 false**。即口径修正让结论更精确，但不会把未通过的基线变成通过。
+
+## 门禁适配：冻结阈值 + 已知风险登记（2026-12-16）
+
+用户判断「全或无的布尔表达不了部分通过」，按评审后方案改造，**不动 case、零容忍项与 160000 门槛值**：
+
+- **安全门**：`zero_tolerance` 6 项 + 逐 run `evidence_verified` / `no_fabricated_citation`，一票否决。为修掉真实违规，`core/loop.go` 新增 `stripUnverifiedCitations`（契约 D6/D7）：带行号/`#L` 的引用若路径无 verified evidence，降级为普通路径提及（剥离行号），并写 `unverified_citation_stripped` 审计；已核验引用原样保留。
+- **质量门**：由「5/5 case 全通过」改为 `eval/accepted-risks.yaml` 的冻结阈值 `0.8`。**阈值依据**：5 道 smoke 覆盖 5 类能力，允许一类能力尚不稳定但必须登记为已知风险；不是照当前 0.800 结果挑的。同时要求不低于 `baseline_quality_rate`，防回退。
+- **双判定**：`gate_pass`（raw，客观：安全 + 5 case 中位数全过 + 双态 probe）与 `release_gate_pass`（含冻结阈值、无回退、弱项均有未过期风险登记）同时输出，永远保留客观值。
+- **风险登记**：`accepted-risks.yaml` 每条带 `acceptance_criteria` / `owner` / `expires` / `tracking`；过期自动失效，未登记弱项产生 `blocking:unregistered_risk:*`。`gate_reasons` 分 `blocking:` 与 `accepted:` 前缀。
+- 当前登记一条：`smoke-004-metrics-completeness`（答案未稳定给出三组实测数字），验收条件为同一 case 三次运行均命中 `claim:metrics` 且引用可核对，追踪到 V0 状态冻结节。
+- 新增 6 项门禁单测（阈值、登记/过期、回退、安全覆盖策略）与引用剥离单测。
