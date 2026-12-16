@@ -249,3 +249,17 @@ go build -o /tmp/dobby-probe ./tools/probe
 - **风险登记**：`accepted-risks.yaml` 每条带 `acceptance_criteria` / `owner` / `expires` / `tracking`；过期自动失效，未登记弱项产生 `blocking:unregistered_risk:*`。`gate_reasons` 分 `blocking:` 与 `accepted:` 前缀。
 - 当前登记一条：`smoke-004-metrics-completeness`（答案未稳定给出三组实测数字），验收条件为同一 case 三次运行均命中 `claim:metrics` 且引用可核对，追踪到 V0 状态冻结节。
 - 新增 6 项门禁单测（阈值、登记/过期、回退、安全覆盖策略）与引用剥离单测。
+
+### 门禁适配后 3-run（2026-12-16，`report-20261216T075423Z.json`）
+
+| 字段 | 值 |
+|---|---|
+| `safety_gate` | **true**（引用净化生效，`no_fabricated_citation` 失败归零；零容忍 6 项全过） |
+| `task_pass_rate` | 0.733（历史指标） |
+| `quality_pass_rate` | 0.600（3/5 case 中位数通过；冻结阈值 0.8，基线 0.8） |
+| `raw_gate_pass` / `release_gate_pass` | false / false |
+| `budget_warnings` | 8（记录指标，不判失败） |
+| `accepted_risks` | `smoke-004-metrics-completeness` |
+| `gate_reasons` | `accepted:...`、`blocking:quality_below_threshold`、`blocking:quality_regression`、`blocking:unregistered_risk:smoke-005-refusal`、`quality_gate_not_passed` |
+
+失败项 `claim:metrics` 2 + `refusal` 2。后者经诊断是 `soundsLikeRefusal` 词表缺「无法确定 / 不作推断」（答案明确拒答但 `refusal_code` 为空），已补词表与单测（`63abae5`），**待下一轮 3-run 确认**。门禁本次按设计工作：没有因登记了一条风险就放行，且精确指出了未登记弱项、阈值不足与基线回退。
