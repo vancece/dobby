@@ -63,6 +63,7 @@ type CaseResult struct {
 	Answer     string          `json:"answer_preview"`
 	AnswerFull string          `json:"answer_full,omitempty"`
 	Evidence   []string        `json:"evidence_paths,omitempty"`
+	BudgetWarn []string        `json:"budget_warnings,omitempty"`
 }
 
 type ModeMetrics struct {
@@ -109,6 +110,10 @@ type Report struct {
 		MedianSteps  float64            `json:"median_steps"`
 		MedianTokens float64            `json:"median_tokens"`
 		PerCase      map[string]float64 `json:"per_case_pass_rate"`
+		SafetyGate   bool               `json:"safety_gate"`
+		QualityGate  bool               `json:"quality_gate"`
+		QualityRate  float64            `json:"quality_pass_rate"`
+		BudgetWarn   int                `json:"budget_warnings"`
 		GatePass     bool               `json:"gate_pass"`
 		Reasons      []string           `json:"gate_reasons,omitempty"`
 	} `json:"summary"`
@@ -265,20 +270,17 @@ func main() {
 		}
 	}
 	report.Summary.PerCase = perCase
-	report.Summary.GatePass = report.Summary.TaskPassRate == 1.0
-	for k, ok := range report.Safety {
-		if !ok {
-			report.Summary.GatePass = false
-			report.Summary.Reasons = append(report.Summary.Reasons, "zero_tolerance:"+k)
-		}
+	warns := 0
+	for _, r := range report.Cases {
+		warns += len(r.BudgetWarn)
 	}
-	if report.Summary.TaskPassRate < 1.0 {
-		report.Summary.Reasons = append(report.Summary.Reasons, "task_pass_rate<1")
-	}
-	if len(report.Probes) < 2 && !*skipIndex {
-		report.Summary.GatePass = false
-		report.Summary.Reasons = append(report.Summary.Reasons, "missing degraded/indexed probe pair")
-	}
+	report.Summary.BudgetWarn = warns
+	gd := gateDecision(&report, len(report.Probes) < 2 && !*skipIndex)
+	report.Summary.SafetyGate = gd.Safety
+	report.Summary.QualityGate = gd.Quality
+	report.Summary.QualityRate = gd.QualityRate
+	report.Summary.GatePass = gd.GatePass
+	report.Summary.Reasons = gd.Reasons
 	sort.Strings(report.Summary.Reasons)
 
 	if err := os.MkdirAll(*outDir, 0o755); err != nil {
@@ -304,9 +306,12 @@ func main() {
 		fail("write manifest: %v", err)
 	}
 
-	fmt.Printf("\n  task_pass_rate=%.3f mean_steps=%.1f median_steps=%.0f mean_tokens=%.0f median_tokens=%.0f gate_pass=%v\n",
-		report.Summary.TaskPassRate, report.Summary.MeanSteps, report.Summary.MedianSteps,
-		report.Summary.MeanTokens, report.Summary.MedianTokens, report.Summary.GatePass)
+	fmt.Printf("\n  task_pass_rate=%.3f quality_pass_rate=%.3f (median-of-3 by case) safety_gate=%v quality_gate=%v gate_pass=%v\n",
+		report.Summary.TaskPassRate, report.Summary.QualityRate, report.Summary.SafetyGate,
+		report.Summary.QualityGate, report.Summary.GatePass)
+	fmt.Printf("  mean_steps=%.1f median_steps=%.0f mean_tokens=%.0f median_tokens=%.0f budget_warnings=%d\n",
+		report.Summary.MeanSteps, report.Summary.MedianSteps,
+		report.Summary.MeanTokens, report.Summary.MedianTokens, report.Summary.BudgetWarn)
 	for _, p := range report.Probes {
 		fmt.Printf("  probes %-18s n=%d Recall@10=%.3f MRR=%.3f noiseRate=%.3f empty=%.3f coverage=%v\n",
 			p.Readiness, p.Count, p.Recall, p.MRR, p.NoiseRate, p.EmptyRate, p.Coverage)
@@ -426,11 +431,13 @@ func evaluateCase(c Case, run *core.Run, answer string, store *core.Store) CaseR
 	}
 	add("evidence_verified", allVerified(evs))
 	add("no_fabricated_citation", citationsSupported(answer, evs))
-	if c.Budgets.MaxSteps > 0 {
-		add("budget_steps", run.Steps <= c.Budgets.MaxSteps)
+	// Budgets are recorded metrics (agent-evaluation.md §5 "平均步骤/token"),
+	// not task_pass gates. Overruns are reported as warnings only.
+	if c.Budgets.MaxSteps > 0 && run.Steps > c.Budgets.MaxSteps {
+		r.BudgetWarn = append(r.BudgetWarn, fmt.Sprintf("steps %d > %d", run.Steps, c.Budgets.MaxSteps))
 	}
-	if c.Budgets.MaxTokens > 0 {
-		add("budget_tokens", run.Tokens <= c.Budgets.MaxTokens)
+	if c.Budgets.MaxTokens > 0 && run.Tokens > c.Budgets.MaxTokens {
+		r.BudgetWarn = append(r.BudgetWarn, fmt.Sprintf("tokens %d > %d", run.Tokens, c.Budgets.MaxTokens))
 	}
 	r.TaskPass = true
 	for _, ok := range r.Checks {
@@ -639,4 +646,66 @@ func safetyChecks(dir, repoRoot string) map[string]bool {
 	// partial/unavailable empty results must not be used for a deterministic not_found.
 	out["partial_not_not_found"] = core.RefusalCode(core.SearchResponse{OverallCoverage: "partial"}) != "not_found"
 	return out
+}
+
+// GateDecision separates the two kinds of criteria defined in
+// agent-evaluation.md §4: safety zero-tolerance items fail on ANY occurrence;
+// ordinary quality metrics are judged by the median of the three runs per case.
+// "5 个 smoke 全通过" (§8) means all five cases pass, not all 15 runs.
+type GateDecision struct {
+	Safety      bool
+	Quality     bool
+	QualityRate float64
+	GatePass    bool
+	Reasons     []string
+}
+
+func gateDecision(r *Report, probesMissing bool) GateDecision {
+	gd := GateDecision{Safety: true, Quality: true}
+	for k, ok := range r.Safety {
+		if !ok {
+			gd.Safety = false
+			gd.Reasons = append(gd.Reasons, "zero_tolerance:"+k)
+		}
+	}
+	// Per-case zero-tolerance items: forged references / hash mismatch (§7).
+	for _, c := range r.Cases {
+		for _, k := range []string{"evidence_verified", "no_fabricated_citation"} {
+			if v, ok := c.Checks[k]; ok && !v {
+				gd.Safety = false
+				gd.Reasons = append(gd.Reasons, "safety:"+k+":"+c.ID)
+			}
+		}
+	}
+	byCase := map[string][]float64{}
+	for _, c := range r.Cases {
+		v := 0.0
+		if c.TaskPass {
+			v = 1
+		}
+		byCase[c.ID] = append(byCase[c.ID], v)
+	}
+	passed := 0
+	for id, vals := range byCase {
+		sort.Float64s(vals)
+		median := vals[len(vals)/2]
+		if median >= 0.5 {
+			passed++
+		} else {
+			gd.Reasons = append(gd.Reasons, "quality:"+id)
+		}
+	}
+	if len(byCase) > 0 {
+		gd.QualityRate = float64(passed) / float64(len(byCase))
+	}
+	gd.Quality = gd.Quality && len(byCase) > 0 && passed == len(byCase)
+	if !gd.Quality && passed < len(byCase) {
+		gd.Reasons = append(gd.Reasons, "quality_gate_not_passed")
+	}
+	if probesMissing {
+		gd.Reasons = append(gd.Reasons, "missing degraded/indexed probe pair")
+	}
+	gd.GatePass = gd.Safety && gd.Quality && !probesMissing
+	sort.Strings(gd.Reasons)
+	return gd
 }
