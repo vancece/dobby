@@ -203,17 +203,21 @@ go build -o /tmp/dobby-probe ./tools/probe
 
 按 `docs/agent-evaluation.md` §8 逐项核对，口径为 genie 固定仓库 + hy4 + `runs_per_case=3` 中位数：
 
+按「gate 分栏」修正后的口径重述（详见下一节）：**安全门**按零容忍任意一次失败即不通过，**质量门**按每 case 三次 `task_pass` 中位数判定；`budget_*` 只作记录指标。
+
 | 发布门项 | 状态 | 证据 |
 |---|---|---|
-| 5 个 smoke | ❌ **未通过** | 最近正式基线 `task_pass_rate=0.600`，`gate_pass=false` |
+| 5 个 smoke（质量门） | ❌ **未通过** | `quality_pass_rate=0.800`（4/5 case 中位数通过，卡在 `smoke-004` 的 `claim:metrics`）；旧口径 `task_pass_rate=0.600` 仅作历史指标 |
+| 安全门 | ❌ **未通过** | 1 次 `no_fabricated_citation`（§7 伪造引用，任一 case 即失败）；6 项 fixture 全过 |
 | degraded/indexed 检索 probe | ✅ | 15 条双态、按 mode 分组的 Recall@10 / MRR / noiseRate / coverage |
 | 索引失败降级 | ✅ | `TestDegradedFirstAndCoverage`、coverage 四态与 `partial` 不冒充 `not_found` |
-| 实测指标 | ✅ | 3-run 中位数、E 段 p50/p95、首次/增量建库、RSS、manifest |
-| 零容忍 | ✅ | 6 项 fixture 全过 |
+| 实测指标 | ✅ | 3-run 中位数、E 段 p50/p95、首次/增量建库、RSS、manifest；`budget_warnings=4`（超 160000 仅 1%–7%，不判失败） |
 
-**收敛曲线**：0.267（bm25 加权反例）→ 0.667（`compactHistory` truncate 3-run）→ 0.600（case 口径修正后 3-run）。三次证伪：bm25 价值加权、`COMPACT_KEEP=300`、`COMPACT_MODE=summary`（1-run 0.800 但 3-run 0.333）。当前默认 = `truncate` + `keep=600` + case 已修正。
+**`gate_pass = false`**（质量门与安全门均未通过）。
 
-剩余失败以 `budget_tokens`（只超 160000 冻结门槛 1%–7%）、`claim:metrics`（答案未给三组数字）、`no_fabricated_citation` / `refusal`（单轮波动）为主，属模型答案完整性与随机性；检索层 probe 已稳定（indexed 总 Recall@10 0.533、path/exact 均 1.000）。**V0 未发布，任务不标记完成。** 重新收口的触发条件：上下文成本有实质下降，或模型/门槛口径变化后重跑 3-run 中位数。
+**收敛曲线（旧 `task_pass_rate` 口径）**：0.267（bm25 加权反例）→ 0.667（`compactHistory` truncate 3-run）→ 0.600（case 口径修正后 3-run）。三次证伪：bm25 价值加权、`COMPACT_KEEP=300`、`COMPACT_MODE=summary`（1-run 0.800 但 3-run 0.333）。当前默认 = `truncate` + `keep=600` + case 已修正。
+
+剩余缺口收敛为两类：**质量侧** `claim:metrics`（答案未给三组数字）、**安全侧** 1 次伪造引用；检索层 probe 已稳定（indexed 总 Recall@10 0.533、path/exact 均 1.000）。**V0 未发布，任务不标记完成。** 重新收口的触发条件：安全门归零且 5 个 case 中位数全通过，或上下文成本/模型有实质变化后重跑 3-run 中位数。
 
 ## gate 分栏：按文档口径修正（2026-12-16）
 
