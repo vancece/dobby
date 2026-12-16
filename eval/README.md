@@ -213,7 +213,7 @@ go build -o /tmp/dobby-probe ./tools/probe
 | 索引失败降级 | ✅ | `TestDegradedFirstAndCoverage`、coverage 四态与 `partial` 不冒充 `not_found` |
 | 实测指标 | ✅ | 3-run 中位数、E 段 p50/p95、首次/增量建库、RSS、manifest；`budget_warnings=4`（超 160000 仅 1%–7%，不判失败） |
 
-**`gate_pass = false`**（质量门与安全门均未通过）。
+**`gate_pass = false`**（质量门与安全门均未通过，此为 2026-12-16 上午基线；下午已通过，见末节）。
 
 **收敛曲线（旧 `task_pass_rate` 口径）**：0.267（bm25 加权反例）→ 0.667（`compactHistory` truncate 3-run）→ 0.600（case 口径修正后 3-run）。三次证伪：bm25 价值加权、`COMPACT_KEEP=300`、`COMPACT_MODE=summary`（1-run 0.800 但 3-run 0.333）。当前默认 = `truncate` + `keep=600` + case 已修正。
 
@@ -263,3 +263,19 @@ go build -o /tmp/dobby-probe ./tools/probe
 | `gate_reasons` | `accepted:...`、`blocking:quality_below_threshold`、`blocking:quality_regression`、`blocking:unregistered_risk:smoke-005-refusal`、`quality_gate_not_passed` |
 
 失败项 `claim:metrics` 2 + `refusal` 2。后者经诊断是 `soundsLikeRefusal` 词表缺「无法确定 / 不作推断」（答案明确拒答但 `refusal_code` 为空），已补词表与单测（`63abae5`），**待下一轮 3-run 确认**。门禁本次按设计工作：没有因登记了一条风险就放行，且精确指出了未登记弱项、阈值不足与基线回退。
+
+## V0 版本门通过（2026-12-16，`report-20261216T084758Z.json`）
+
+`refusal` 词表修复后的 3-run 正式门，**未使用任何风险豁免**：
+
+| 字段 | 值 |
+|---|---|
+| `safety_gate` | **true**（零容忍 6 项全过，无 `no_fabricated_citation` / `evidence_verified` 违规） |
+| `quality_gate` | **true**（5/5 case 三次中位数全通过，`quality_pass_rate=1.000`，阈值 0.8） |
+| `raw_gate_pass` / `release_gate_pass` | **true / true** |
+| `task_pass_rate` | 0.933（15 次 run 中 14 次通过，唯一失败为 `smoke-004` #2 的 `claim:metrics`） |
+| `accepted_risks` / `gate_reasons` | 空 / 空 —— 没有启用 `accepted-risks.yaml` 里的豁免 |
+| `budget_warnings` | 8（记录指标，median tokens 163737） |
+| 逐 case | 001/002/003/004/005 = 1 / 1 / 1 / 0.667 / 1 |
+
+版本门 5 项全部通过：5 个 smoke（按三次中位数）、degraded/indexed 检索 probe、索引失败降级、实测指标、零容忍。`accepted-risks.yaml` 中的 `smoke-004-metrics-completeness` 保留为已知波动的追踪项，但本次判定**未豁免任何弱项**。V0 达成。
