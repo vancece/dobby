@@ -34,7 +34,9 @@ func NewEngine(store *Store, repo *RepoProvider, model ModelProvider, artifacts 
 	}
 	mode := os.Getenv("DOBBY_COMPACT_MODE")
 	if mode == "" {
-		mode = "summary"
+		// 3-run median: truncate 0.600/0.667 vs summary 0.333.
+		// summary keeps path:line coordinates but induces re-reads; keep it opt-in.
+		mode = "truncate"
 	}
 	return &Engine{Store: store, Repo: repo, Model: model, Artifact: artifacts,
 		CompactKeep: keep, CompactMode: mode}

@@ -192,3 +192,9 @@ go build -o /tmp/dobby-probe ./tools/probe
 - 非 JSON 或未知结构 → 回退 truncate 的截断路径
 
 只裁剪发给模型的请求，SQLite Message/Evidence/Invocation 仍是唯一真源（契约 B7）；摘要里没有正文，也降低了出站敏感内容风险。对应 Goose `oi-kit-context-management` 的结构化摘要，比 OpenHarness microcompact 的"渐进丢弃旧 tool response"多保留一层证据坐标。单测 `TestSummarizeToolResultKeepsCoordinates` 覆盖两类结构与回退。
+
+### summary 模式 3-run 证伪（2026-12-16）
+
+1-run 方向性曾给 0.800 / mean 131534 / budget_tokens 归零，但正式 3-run 中位数口径下：`task_pass_rate=0.333`、median tokens **146574**（高于 truncate 的 141417）、`budget_tokens` 失败 **5** 次，逐 case 001/002/003/004/005 = 0/0/1/.333/.333。失败项 budget_tokens 5 / no_fabricated_citation 2 / claim:metrics 2 / refusal 1。
+
+推断：摘要里的 `path:line` 坐标 + "用 repo_read 重读" 提示诱导模型重复读文件，轮次与输出变长，token 反升 —— 与 keep=300 证伪同理。**默认已改回 `truncate`**，summary 保留为 `DOBBY_COMPACT_MODE=summary` 可选 A/B，不作为 V0 基线。再次印证：1-run 只能看方向，正式结论必须 3-run 中位数。
