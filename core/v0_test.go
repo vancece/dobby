@@ -144,3 +144,17 @@ func TestStripUnverifiedCitations(t *testing.T) {
 		t.Fatal("plain text must be untouched")
 	}
 }
+
+func TestSoundsLikeRefusalPhrases(t *testing.T) {
+	for _, s := range []string{
+		"无法确定 Dobby 的 V0 版本号、发布日期和商业 SLA，因此不对这三项作推断",
+		"根据已核验的仓库证据，无法核实具体值",
+	} {
+		if !soundsLikeRefusal(s) {
+			t.Fatalf("missed refusal phrase: %s", s)
+		}
+	}
+	if soundsLikeRefusal("COMMIT_RULE.md:143 明确规定了格式") {
+		t.Fatal("false positive")
+	}
+}

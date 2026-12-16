@@ -474,7 +474,8 @@ func egressBlocked(msgs []ChatMessage) bool {
 }
 
 func soundsLikeRefusal(s string) bool {
-	for _, k := range []string{"无法从", "无法确认", "无法给出", "不能给出确定性", "不能臆造", "证据不足",
+	for _, k := range []string{"无法从", "无法确认", "无法确定", "无法核实", "无法给出",
+		"不作推断", "不做推断", "不臆造", "不能给出确定性", "不能臆造", "证据不足",
 		"未核实", "未验证/缺失", "没有找到", "不存在相关", "不能给出具体值"} {
 		if strings.Contains(s, k) {
 			return true
