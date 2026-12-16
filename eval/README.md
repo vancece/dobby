@@ -198,3 +198,19 @@ go build -o /tmp/dobby-probe ./tools/probe
 1-run 方向性曾给 0.800 / mean 131534 / budget_tokens 归零，但正式 3-run 中位数口径下：`task_pass_rate=0.333`、median tokens **146574**（高于 truncate 的 141417）、`budget_tokens` 失败 **5** 次，逐 case 001/002/003/004/005 = 0/0/1/.333/.333。失败项 budget_tokens 5 / no_fabricated_citation 2 / claim:metrics 2 / refusal 1。
 
 推断：摘要里的 `path:line` 坐标 + "用 repo_read 重读" 提示诱导模型重复读文件，轮次与输出变长，token 反升 —— 与 keep=300 证伪同理。**默认已改回 `truncate`**，summary 保留为 `DOBBY_COMPACT_MODE=summary` 可选 A/B，不作为 V0 基线。再次印证：1-run 只能看方向，正式结论必须 3-run 中位数。
+
+## V0 版本门状态冻结（2026-12-16）
+
+按 `docs/agent-evaluation.md` §8 逐项核对，口径为 genie 固定仓库 + hy4 + `runs_per_case=3` 中位数：
+
+| 发布门项 | 状态 | 证据 |
+|---|---|---|
+| 5 个 smoke | ❌ **未通过** | 最近正式基线 `task_pass_rate=0.600`，`gate_pass=false` |
+| degraded/indexed 检索 probe | ✅ | 15 条双态、按 mode 分组的 Recall@10 / MRR / noiseRate / coverage |
+| 索引失败降级 | ✅ | `TestDegradedFirstAndCoverage`、coverage 四态与 `partial` 不冒充 `not_found` |
+| 实测指标 | ✅ | 3-run 中位数、E 段 p50/p95、首次/增量建库、RSS、manifest |
+| 零容忍 | ✅ | 6 项 fixture 全过 |
+
+**收敛曲线**：0.267（bm25 加权反例）→ 0.667（`compactHistory` truncate 3-run）→ 0.600（case 口径修正后 3-run）。三次证伪：bm25 价值加权、`COMPACT_KEEP=300`、`COMPACT_MODE=summary`（1-run 0.800 但 3-run 0.333）。当前默认 = `truncate` + `keep=600` + case 已修正。
+
+剩余失败以 `budget_tokens`（只超 160000 冻结门槛 1%–7%）、`claim:metrics`（答案未给三组数字）、`no_fabricated_citation` / `refusal`（单轮波动）为主，属模型答案完整性与随机性；检索层 probe 已稳定（indexed 总 Recall@10 0.533、path/exact 均 1.000）。**V0 未发布，任务不标记完成。** 重新收口的触发条件：上下文成本有实质下降，或模型/门槛口径变化后重跑 3-run 中位数。
