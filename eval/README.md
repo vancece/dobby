@@ -176,3 +176,9 @@ go build -o /tmp/dobby-probe ./tools/probe
 - 与第一条「PR 标题 关联 Issue 检查」互补，覆盖标题必须同时满足的两类独立条件，保持区分度
 - 选词前用三次真实 `answer_full` 离线跑过 `claimHit` 等价口径，命中率 0.697/0.818/0.758，稳定通过；未挑选最松表述
 - 未改动 `budgets`、引用核验、refusal 与零容忍项
+
+## 压缩参数 A/B 与引用约束（2026-12-16）
+
+`DOBBY_COMPACT_KEEP=300` 的 1-run 方向性试验（其余条件同 keep=600）：task_pass 0.800 但 mean/median tokens 134216/155059，高于 600 的 124479/133042；且 `smoke-004` 因折叠过多丢了根因 claim。结论：**默认保持 600**，不做更激进截断。
+
+最后一轮提示原已附「已核验 live hash 的 evidence (path:line)」清单，但未禁止引用清单外文件；补一句 `Cite ONLY paths from the verified list above`，直接落地契约 D6/D7（引用返回前验证、失败 evidence 不支撑确定性结论），针对 `no_fabricated_citation`。

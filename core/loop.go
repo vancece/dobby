@@ -173,7 +173,7 @@ func (e *Engine) RunWithEvents(ctx context.Context, sessionID, content, clientRe
 					fmt.Fprintf(&b, "- %s:%d\n", ev.Path, ev.LineStart)
 				}
 			}
-			b.WriteString("Use these to answer, citing exact file paths and line numbers. A search coverage of partial/unavailable is expected on a large repo; state the limitation if relevant, but do not claim evidence is insufficient when verified evidence exists above.\n")
+			b.WriteString("Use these to answer, citing exact file paths and line numbers. Cite ONLY paths from the verified list above; do not introduce other file references. A search coverage of partial/unavailable is expected on a large repo; state the limitation if relevant, but do not claim evidence is insufficient when verified evidence exists above.\n")
 			req.Messages = append(compactHistory(msgs, e.CompactKeep), ChatMessage{Role: "user", Content: b.String()})
 		}
 		if err := e.Store.Transition(run.ID, "running", "waiting", strPtrModel()); err != nil {
