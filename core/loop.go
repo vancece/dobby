@@ -22,6 +22,7 @@ type Engine struct {
 	Artifact    *ArtifactStore
 	MaxSteps    int
 	CompactKeep int
+	CompactMode string
 	Events      func(runID, event string, payload any)
 	eventHook   func(event string, payload any)
 }
@@ -31,7 +32,12 @@ func NewEngine(store *Store, repo *RepoProvider, model ModelProvider, artifacts 
 	if v := os.Getenv("DOBBY_COMPACT_KEEP"); v != "" {
 		fmt.Sscanf(v, "%d", &keep)
 	}
-	return &Engine{Store: store, Repo: repo, Model: model, Artifact: artifacts, CompactKeep: keep}
+	mode := os.Getenv("DOBBY_COMPACT_MODE")
+	if mode == "" {
+		mode = "summary"
+	}
+	return &Engine{Store: store, Repo: repo, Model: model, Artifact: artifacts,
+		CompactKeep: keep, CompactMode: mode}
 }
 
 func (e *Engine) emit(runID, event string, payload any) {
@@ -153,7 +159,7 @@ func (e *Engine) RunWithEvents(ctx context.Context, sessionID, content, clientRe
 		steps++
 		e.emit(run.ID, "progress", map[string]any{"step": steps, "attempt": 1})
 		remaining := limit - steps
-		turnMsgs := compactHistory(msgs, e.CompactKeep)
+		turnMsgs := compactHistory(msgs, e.CompactKeep, e.CompactMode)
 		// A compact budget projection only near the end. A per-turn status block
 		// was measured to make things worse (more tokens, more repeated calls).
 		if remaining <= 3 {
@@ -174,7 +180,7 @@ func (e *Engine) RunWithEvents(ctx context.Context, sessionID, content, clientRe
 				}
 			}
 			b.WriteString("Use these to answer, citing exact file paths and line numbers. Cite ONLY paths from the verified list above; do not introduce other file references. A search coverage of partial/unavailable is expected on a large repo; state the limitation if relevant, but do not claim evidence is insufficient when verified evidence exists above.\n")
-			req.Messages = append(compactHistory(msgs, e.CompactKeep), ChatMessage{Role: "user", Content: b.String()})
+			req.Messages = append(compactHistory(msgs, e.CompactKeep, e.CompactMode), ChatMessage{Role: "user", Content: b.String()})
 		}
 		if err := e.Store.Transition(run.ID, "running", "waiting", strPtrModel()); err != nil {
 			_ = e.Store.FailRun(run.ID, sessionID, err.Error())
@@ -470,7 +476,7 @@ func soundsLikeRefusal(s string) bool {
 // It only shapes the outbound model request: SQLite Message/Evidence remain
 // the single source of truth, so a re-read can always recover full content.
 // Set DOBBY_COMPACT_KEEP=0 to disable.
-func compactHistory(msgs []ChatMessage, keep int) []ChatMessage {
+func compactHistory(msgs []ChatMessage, keep int, mode string) []ChatMessage {
 	if keep <= 0 {
 		return msgs
 	}
@@ -489,10 +495,69 @@ func compactHistory(msgs []ChatMessage, keep int) []ChatMessage {
 	}
 	out := append([]ChatMessage{}, msgs...)
 	for i := 0; i < cut; i++ {
-		if out[i].Role == "tool" && len(out[i].Content) > keep {
-			out[i].Content = out[i].Content[:keep] +
-				"\n[旧工具结果已折叠；如需完整内容请用 repo_read 重新读取]"
+		if out[i].Role != "tool" || len(out[i].Content) <= keep {
+			continue
 		}
+		if mode == "summary" {
+			if sum, ok := summarizeToolResult(out[i].Content, keep); ok {
+				out[i].Content = sum
+				continue
+			}
+		}
+		out[i].Content = out[i].Content[:keep] +
+			"\n[旧工具结果已折叠；如需完整内容请用 repo_read 重新读取]"
 	}
 	return out
+}
+
+// summarizeToolResult replaces an old tool result with a structured digest:
+// keep the evidence coordinates (path, line, hash) and drop the long excerpts.
+// It never mutates the authoritative history, only the outbound model request.
+func summarizeToolResult(content string, keep int) (string, bool) {
+	var d map[string]any
+	if json.Unmarshal([]byte(content), &d) != nil {
+		return "", false
+	}
+	type kv struct{ k, v string }
+	var parts []kv
+	if hits, ok := d["hits"].([]any); ok {
+		var coords []string
+		for _, h := range hits {
+			if m, ok := h.(map[string]any); ok {
+				p, _ := m["path"].(string)
+				line, _ := m["line_start"].(float64)
+				coords = append(coords, fmt.Sprintf("%s:%d", p, int(line)))
+			}
+		}
+		cov, _ := d["overall_coverage"].(string)
+		parts = append(parts, kv{"compacted", "repo_search"}, kv{"coverage", cov},
+			kv{"hits", strings.Join(coords, ",")})
+		parts = append(parts, kv{"note", "excerpts folded; use repo_read(path,line_start) for content"})
+	} else if pth, ok := d["path"].(string); ok {
+		ls, _ := d["line_start"].(float64)
+		le, _ := d["line_end"].(float64)
+		h, _ := d["live_hash"].(string)
+		head, _ := d["excerpt"].(string)
+		limit := keep / 2
+		if limit < 80 {
+			limit = 80
+		}
+		if len(head) > limit {
+			head = head[:limit]
+		}
+		parts = append(parts, kv{"compacted", "repo_read"}, kv{"path", pth},
+			kv{"lines", fmt.Sprintf("%d-%d", int(ls), int(le))}, kv{"live_hash", h},
+			kv{"excerpt_head", head},
+			kv{"note", "window folded; use repo_read(path,line_start,line_end) to re-read"})
+	} else {
+		return "", false
+	}
+	b, _ := json.Marshal(func() map[string]string {
+		m := map[string]string{}
+		for _, p := range parts {
+			m[p.k] = p.v
+		}
+		return m
+	}())
+	return string(b), true
 }

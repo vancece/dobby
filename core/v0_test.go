@@ -96,7 +96,7 @@ func TestCompactHistoryOnlyShapesOutbound(t *testing.T) {
 		{Role: "assistant", ToolCalls: []ToolCall{{ID: "3"}}},
 		{Role: "tool", ToolCallID: "3", Content: strings.Repeat("C", 2000)},
 	}
-	out := compactHistory(msgs, 600)
+	out := compactHistory(msgs, 600, "truncate")
 	if len(out[2].Content) >= 2000 || !strings.Contains(out[2].Content, "已折叠") {
 		t.Fatal("old tool response not folded")
 	}
@@ -106,7 +106,27 @@ func TestCompactHistoryOnlyShapesOutbound(t *testing.T) {
 	if len(msgs[2].Content) != 2000 {
 		t.Fatal("compactHistory mutated the authoritative in-memory history")
 	}
-	if got := compactHistory(msgs, 0); len(got[2].Content) != 2000 {
+	if got := compactHistory(msgs, 0, "truncate"); len(got[2].Content) != 2000 {
 		t.Fatal("keep=0 must disable compaction")
+	}
+}
+
+func TestSummarizeToolResultKeepsCoordinates(t *testing.T) {
+	search := `{"generation":"g1","overall_coverage":"partial","hits":[{"path":".ci/pr.yml","line_start":42,"match_kind":"exact","excerpt":"` + strings.Repeat("X", 900) + `"}]}`
+	sum, ok := summarizeToolResult(search, 600)
+	if !ok || !strings.Contains(sum, ".ci/pr.yml:42") || !strings.Contains(sum, "partial") {
+		t.Fatalf("search digest lost coordinates: %s", sum)
+	}
+	if len(sum) >= len(search)/2 {
+		t.Fatalf("digest not smaller: %d vs %d", len(sum), len(search))
+	}
+	read := `{"path":"COMMIT_RULE.md","line_start":140,"line_end":160,"live_hash":"sha256:abc","excerpt":"` + strings.Repeat("Y", 900) + `"}`
+	sum2, ok := summarizeToolResult(read, 600)
+	if !ok || !strings.Contains(sum2, "140-160") || !strings.Contains(sum2, "sha256:abc") ||
+		!strings.Contains(sum2, "COMMIT_RULE.md") {
+		t.Fatalf("read digest lost coordinates: %s", sum2)
+	}
+	if _, ok := summarizeToolResult("not json", 600); ok {
+		t.Fatal("non-JSON must fall back")
 	}
 }

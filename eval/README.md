@@ -182,3 +182,13 @@ go build -o /tmp/dobby-probe ./tools/probe
 `DOBBY_COMPACT_KEEP=300` 的 1-run 方向性试验（其余条件同 keep=600）：task_pass 0.800 但 mean/median tokens 134216/155059，高于 600 的 124479/133042；且 `smoke-004` 因折叠过多丢了根因 claim。结论：**默认保持 600**，不做更激进截断。
 
 最后一轮提示原已附「已核验 live hash 的 evidence (path:line)」清单，但未禁止引用清单外文件；补一句 `Cite ONLY paths from the verified list above`，直接落地契约 D6/D7（引用返回前验证、失败 evidence 不支撑确定性结论），针对 `no_fabricated_citation`。
+
+## 结构化摘要压缩（2026-12-16）
+
+`compactHistory` 新增 `DOBBY_COMPACT_MODE=summary`（默认）/`truncate`。summary 模式下，两轮前的 tool 结果不再按字符截断，而是解析为结构化摘要：
+
+- `repo_search` → 保留 `coverage` 与 `path:line` 坐标列表，丢掉每条最长 240 字符的 excerpt
+- `repo_read` → 保留 `path`、`line_start-line_end`、`live_hash` 与 `excerpt_head`（≤ keep/2），丢掉窗口正文
+- 非 JSON 或未知结构 → 回退 truncate 的截断路径
+
+只裁剪发给模型的请求，SQLite Message/Evidence/Invocation 仍是唯一真源（契约 B7）；摘要里没有正文，也降低了出站敏感内容风险。对应 Goose `oi-kit-context-management` 的结构化摘要，比 OpenHarness microcompact 的"渐进丢弃旧 tool response"多保留一层证据坐标。单测 `TestSummarizeToolResultKeepsCoordinates` 覆盖两类结构与回退。
